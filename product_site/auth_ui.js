@@ -16,13 +16,24 @@ function yToken() {
 // 每次打开 App 先从原生那份恢复回 localStorage。
 // 浏览器里没有 Capacitor，yNativeStore() 返回 null，一切照旧。
 function yNativeStore() {
+  // App 入口是 m.html 套 iframe，Capacitor 的桥只注入主页面，
+  // 所以这里把父窗口/顶层窗口也查一遍（同源，可以访问）
+  var wins;
   try {
-    if (window.Capacitor && window.Capacitor.isNativePlatform &&
-        window.Capacitor.isNativePlatform() &&
-        window.Capacitor.Plugins && window.Capacitor.Plugins.Preferences) {
-      return window.Capacitor.Plugins.Preferences;
-    }
-  } catch (e) {}
+    wins = [window, window.parent, window.top];
+  } catch (e) {
+    wins = [window];
+  }
+  for (var i = 0; i < wins.length; i++) {
+    try {
+      var w = wins[i];
+      if (w && w.Capacitor && w.Capacitor.isNativePlatform &&
+          w.Capacitor.isNativePlatform() &&
+          w.Capacitor.Plugins && w.Capacitor.Plugins.Preferences) {
+        return w.Capacitor.Plugins.Preferences;
+      }
+    } catch (e) {}
+  }
   return null;
 }
 
