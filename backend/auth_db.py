@@ -30,7 +30,8 @@ DB_PATH = os.path.join(DATA_DIR, "users.db")
 PBKDF2_ROUNDS = 600000  # OWASP 对 PBKDF2-HMAC-SHA256 的建议迭代数
 SALT_BYTES = 16  # 每用户随机盐
 TOKEN_BYTES = 32  # 会话 token 长度
-SESSION_SECONDS = 7 * 24 * 3600  # 会话 7 天
+SESSION_SECONDS = 30 * 24 * 3600  # 会话 30 天；有效期过半就会自动续期
+RENEW_THRESHOLD = SESSION_SECONDS // 2  # 剩余不足 15 天时，下一次使用自动续满 30 天
 MAX_FAILED = 5  # 连续失败 5 次锁定
 LOCK_SECONDS = 15 * 60  # 锁定 15 分钟
 MAX_PASSWORD_LEN = 128  # 限制过长密码，防 CPU 耗尽
@@ -375,15 +376,25 @@ def user_from_token(token):
     conn = connect()
     row = conn.execute(
         """
-        SELECT u.id, u.username FROM sessions s
+        SELECT u.id, u.username, s.expires_at FROM sessions s
         JOIN users u ON u.id = s.user_id
         WHERE s.token=? AND s.expires_at > ?
     """,
         (token, time.time()),
     ).fetchone()
-    conn.close()
     if not row:
+        conn.close()
         return None
+    # 滑动续期：活跃用户的会话有效期过半就自动续满，
+    # 只要持续在用就永不掉线；只有 30 天完全没来的才会过期。
+    expires_at = float(row[2] or 0)
+    if expires_at < time.time() + RENEW_THRESHOLD:
+        conn.execute(
+            "UPDATE sessions SET expires_at=? WHERE token=?",
+            (time.time() + SESSION_SECONDS, token),
+        )
+        conn.commit()
+    conn.close()
     return {"id": row[0], "username": row[1]}
 
 

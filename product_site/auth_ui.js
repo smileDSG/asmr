@@ -9,8 +9,49 @@ function yToken() {
   return localStorage.getItem("yezi_token") || "";
 }
 
+// ===== 原生备份存储（安卓 App 专用）=====
+// APK 是 Capacitor 壳，WebView 的 localStorage 会被系统/手机管家清掉，
+// 每次打开 App 都得重新登录。所以登录 token 同时存一份到原生层
+//（@capacitor/preferences，落在应用数据目录的 SharedPreferences），
+// 每次打开 App 先从原生那份恢复回 localStorage。
+// 浏览器里没有 Capacitor，yNativeStore() 返回 null，一切照旧。
+function yNativeStore() {
+  try {
+    if (window.Capacitor && window.Capacitor.isNativePlatform &&
+        window.Capacitor.isNativePlatform() &&
+        window.Capacitor.Plugins && window.Capacitor.Plugins.Preferences) {
+      return window.Capacitor.Plugins.Preferences;
+    }
+  } catch (e) {}
+  return null;
+}
+
+function yNativeSave(token) {
+  var p = yNativeStore();
+  if (!p) return;
+  if (token) {
+    p.set({ key: "yezi_token", value: token });
+  } else {
+    p.remove({ key: "yezi_token" });
+  }
+}
+
+// 从原生存储把 token 搬回 localStorage。返回 Promise，
+// 恢复动作完成（成功或失败）都会结束，调用方用 then 接。
+function yNativeRestore() {
+  var p = yNativeStore();
+  if (!p || yToken()) return Promise.resolve();
+  return p.get({ key: "yezi_token" }).then(function(r) {
+    var t = r && r.value ? r.value : "";
+    if (t && !yToken()) {
+      localStorage.setItem("yezi_token", t);
+    }
+  }).catch(function() {});
+}
+
 function ySetToken(token) {
   localStorage.setItem("yezi_token", token || "");
+  yNativeSave(token || "");
   // 账号切换（登录或退出）都清掉本机耳朵档案缓存：
   // 档案以服务端为准，否则新账号/游客会看到上一个人的测试结果
   // 注意：游客档案迁移走的是服务端 memory/*.json，不受这里的浏览器缓存影响
@@ -71,6 +112,13 @@ function yEscape(s) {
 
 // 给每个页面顶部加一小块登录状态：未登录显示"登录"，已登录显示用户名和退出
 function initAuthBar(fromPage) {
+  // App 里先等原生登录态恢复完，避免刚打开时误显示"登录"
+  yNativeRestore().then(function() {
+    _initAuthBarNow(fromPage);
+  });
+}
+
+function _initAuthBarNow(fromPage) {
   var top = document.querySelector(".top");
   if (!top) return;
 
@@ -164,7 +212,10 @@ function yGateCheck() {
   location.href = "gate.html?from=" + encodeURIComponent(from);
 }
 // 支付跳转页不希望被门禁劫持（会丢掉订单号），设 window.YEXI_NO_GATE 可跳过
+// 先从原生存储恢复登录态，恢复完再判断门禁，避免 App 刚打开时误弹登录页
 if (!window.YEXI_NO_GATE) {
-  yGateCheck();
+  yNativeRestore().then(function() {
+    yGateCheck();
+  });
 }
 
