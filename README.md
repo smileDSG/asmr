@@ -48,3 +48,5 @@ python check_install.py --light    # 轻量巡检
 ## 密钥与数据
 
 `qwen_key.txt`、`stability_key.txt`、`pay_config.json`、`pay_keys/`、`.deploy_key/`、`data/`、`memory/` 都已被 `.gitignore` 排除，不会进仓库。克隆后请自行填写。
+
+线上还必须在 GitHub Secrets 配 `YEXI_ADMIN_TOKEN`（意见箱管理口令，只用字母、数字、下划线、连字符），并确认服务器 `/etc/systemd/system/yexi.service` 的 `[Service]` 段有 `EnvironmentFile=/etc/yexi.env`。生产模式（`YEXI_PAY_MODE=prod`）缺口令时服务会拒绝启动，部署工作流也会直接失败，避免开发默认口令流到公网。本地跑不用配。

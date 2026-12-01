@@ -43,9 +43,34 @@ OUT_DIR = os.path.join(BASE, "agent_output")
 SITE_DIR = os.path.join(BASE, "product_site")
 SERVER_STARTED_AT = time.time()
 
+# 请求体上限：不限制的话，一个超大 Content-Length 就能把内存吃满。
+# 1MB 对本项目所有接口都绰绰有余（社区帖子、反馈、意图 JSON 都很小）。
+MAX_BODY_BYTES = 1024 * 1024
+
+
+class BodyTooLarge(Exception):
+    """请求体超过上限。"""
+
+    pass
+
+
+class BadContentLength(Exception):
+    """Content-Length 不是合法数字。"""
+
+    pass
+
 # 意见箱管理口令：只放服务端环境变量，不写死在前端。
-# 线上用 systemd 的 Environment=YEXI_ADMIN_TOKEN=... 设置；本机没设就用开发口令。
-ADMIN_TOKEN = os.environ.get("YEXI_ADMIN_TOKEN", "yexi-dev-admin")
+# 本机没配就用开发口令；线上（YEXI_PAY_MODE=prod）没配必须拒绝启动，
+# 绝不能让 dev 默认口令流到公网管理接口上。
+_ADMIN_TOKEN_ENV = os.environ.get("YEXI_ADMIN_TOKEN", "").strip()
+if pay.PAY_MODE == "prod" and not _ADMIN_TOKEN_ENV:
+    raise RuntimeError(
+        "生产模式必须设置 YEXI_ADMIN_TOKEN："
+        "请在 /etc/yexi.env 配置，并确认 systemd 服务引用了 EnvironmentFile=/etc/yexi.env"
+    )
+ADMIN_TOKEN = _ADMIN_TOKEN_ENV or "yexi-dev-admin"
+if not _ADMIN_TOKEN_ENV:
+    print("[安全警告] YEXI_ADMIN_TOKEN 未设置，使用开发默认口令，仅限本地开发", flush=True)
 
 
 def _admin_ok(handler):
@@ -241,16 +266,25 @@ def _stream_audio_file(handler, fpath, ctype):
             remain -= len(chunk)
 
 
+def _read_body_text(handler):
+    # 先校验长度再读，避免直接按攻击者给的 Content-Length 分配内存。
+    # 校验失败时不能继续读，交给 do_POST 回 413/400 并关连接。
+    try:
+        length = int(handler.headers.get("Content-Length", "0"))
+    except (TypeError, ValueError):
+        raise BadContentLength()
+    if length < 0 or length > MAX_BODY_BYTES:
+        raise BodyTooLarge()
+    return handler.rfile.read(length).decode("utf-8")
+
+
 def read_body(handler):
-    length = int(handler.headers.get("Content-Length", "0"))
-    raw = handler.rfile.read(length).decode("utf-8")
-    return json.loads(raw)
+    return json.loads(_read_body_text(handler))
 
 
 def read_form(handler):
     # 支付宝的异步通知是表单编码（application/x-www-form-urlencoded），不是 JSON
-    length = int(handler.headers.get("Content-Length", "0"))
-    raw = handler.rfile.read(length).decode("utf-8")
+    raw = _read_body_text(handler)
     parsed = urllib.parse.parse_qs(raw, keep_blank_values=True)
     return {k: v[0] for k, v in parsed.items()}
 
@@ -2738,6 +2772,22 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             self._handle_post(path)
+        except BodyTooLarge:
+            # body 还没读完。先把它读完（设上限防慢速攻击），否则客户端还在发数据时
+            # 连接被掐断，它只会看到 ConnectionAborted，收不到 413。
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except (TypeError, ValueError):
+                length = 0
+            if 0 < length <= 8 * MAX_BODY_BYTES:
+                self.rfile.read(length)
+            self.close_connection = True
+            if not getattr(self, "_response_started", False):
+                self.send_json({"error": "请求内容太大"}, 413, _alert=False)
+        except BadContentLength:
+            self.close_connection = True
+            if not getattr(self, "_response_started", False):
+                self.send_json({"error": "请求长度格式不对"}, 400, _alert=False)
         except Exception as ex:
             traceback.print_exc()
             alerts.record_server_error(path, 500, repr(ex))

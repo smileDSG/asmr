@@ -39,6 +39,7 @@ jobs:
         uses: appleboy/ssh-action@v1
         env:
           YEXI_ALERT_WEBHOOK: ${{ secrets.YEXI_ALERT_WEBHOOK }}
+          YEXI_ADMIN_TOKEN: ${{ secrets.YEXI_ADMIN_TOKEN }}
         with:
           host: ${{ secrets.ECS_HOST }}
           username: ${{ secrets.ECS_USER }}
@@ -46,7 +47,7 @@ jobs:
           port: 22
           timeout: 30s
           command_timeout: 5m
-          envs: YEXI_ALERT_WEBHOOK
+          envs: YEXI_ALERT_WEBHOOK,YEXI_ADMIN_TOKEN
           script: |
             set -e
             cd /opt/yexi
@@ -57,14 +58,27 @@ jobs:
             git reset --hard origin/master
             echo ">>> 更新后："
             git log -1 --oneline
-            echo ">>> 写服务端环境配置（强制 prod + 告警 Webhook）："
+            echo ">>> 写服务端环境配置（强制 prod + 管理口令 + 告警 Webhook）："
+            # 线上没有管理口令就直接失败，绝不允许 dev 默认口令流到公网。
+            if [ -z "$YEXI_ADMIN_TOKEN" ]; then
+              echo "错误：GitHub Secrets 未配置 YEXI_ADMIN_TOKEN，线上服务会拒绝启动"
+              exit 1
+            fi
+            case "$YEXI_ADMIN_TOKEN" in
+              *[!A-Za-z0-9_-]*)
+                echo "错误：YEXI_ADMIN_TOKEN 只能包含字母、数字、下划线、连字符"
+                exit 1
+                ;;
+            esac
             {
               echo 'YEXI_PAY_MODE=prod'
+              printf 'YEXI_ADMIN_TOKEN=%s\n' "$YEXI_ADMIN_TOKEN"
               if [ -n "$YEXI_ALERT_WEBHOOK" ]; then
                 printf 'YEXI_ALERT_WEBHOOK=%s\n' "$YEXI_ALERT_WEBHOOK"
               fi
             } > /etc/yexi.env
             chmod 600 /etc/yexi.env
+            echo "已写入 YEXI_PAY_MODE=prod 和 YEXI_ADMIN_TOKEN 到 /etc/yexi.env"
             if [ -n "$YEXI_ALERT_WEBHOOK" ]; then
               echo "已写入 YEXI_ALERT_WEBHOOK 到 /etc/yexi.env"
             else
@@ -73,7 +87,9 @@ jobs:
             if grep -q 'EnvironmentFile' /etc/systemd/system/yexi.service 2>/dev/null; then
               echo "service 已引用 EnvironmentFile"
             else
-              echo "警告：yexi.service 未引用 /etc/yexi.env，请在 [Service] 段加一行：EnvironmentFile=/etc/yexi.env"
+              echo "错误：yexi.service 未引用 /etc/yexi.env，管理口令不会生效"
+              echo "请在 [Service] 段加一行：EnvironmentFile=/etc/yexi.env"
+              exit 1
             fi
             systemctl daemon-reload
             systemctl restart yexi

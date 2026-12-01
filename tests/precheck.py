@@ -1,5 +1,6 @@
 """Pre-deploy gate checks: syntax, static HTML/JS integrity, catalog, audio logic, and live HTTP smoke."""
 
+import http.client
 import json
 import os
 import py_compile
@@ -224,6 +225,28 @@ def check_live_server_smoke():
         )
         assert code == 200 and json.loads(raw.decode("utf-8")).get("ok") is True
 
+        # 请求体上限：超过 1MB 必须回 413，不能让超大 body 吃满内存
+        code, raw = _http(
+            base + "/api/client_error",
+            method="POST",
+            body={"message": "x" * (1024 * 1024 + 10)},
+        )
+        assert code == 413, f"oversized body should be 413, got {code}: {str(raw)[:200]}"
+
+        # Content-Length 不是数字：必须回 400，不能让 int() 抛异常变成 500
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        try:
+            conn.putrequest("POST", "/api/client_error")
+            conn.putheader("Content-Type", "application/json")
+            conn.putheader("Content-Length", "abc")
+            conn.endheaders()
+            conn.send(b"{}")
+            resp = conn.getresponse()
+            assert resp.status == 400, f"bad Content-Length should be 400, got {resp.status}"
+            resp.read()
+        finally:
+            conn.close()
+
         for page in ("/home.html", "/m.html", "/install.html"):
             code, _ = _http(base + page)
             assert code == 200, f"GET {page} returned {code}"
@@ -241,10 +264,37 @@ def check_live_server_smoke():
             proc.wait(timeout=3)
 
 
+def check_prod_admin_token_gate():
+    print("[6/6] Checking prod admin token fail-fast...")
+    env = os.environ.copy()
+    env["YEXI_PAY_MODE"] = "prod"
+    env.pop("YEXI_ADMIN_TOKEN", None)
+    env.pop("YEXI_ALERT_WEBHOOK", None)
+    code = (
+        "import sys, runpy\n"
+        "sys.path.insert(0, " + repr(BASE) + ")\n"
+        "sys.path.insert(0, " + repr(BACKEND_DIR) + ")\n"
+        "runpy.run_path(" + repr(os.path.join(BASE, "server.py")) + ", run_name='__main__')\n"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=BASE,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    output = (proc.stdout or "") + (proc.stderr or "")
+    assert proc.returncode != 0, "prod mode without YEXI_ADMIN_TOKEN should refuse to start"
+    assert "YEXI_ADMIN_TOKEN" in output, "startup error should mention YEXI_ADMIN_TOKEN:\n" + output[-800:]
+    print("  -> PASS: prod mode refuses to start without YEXI_ADMIN_TOKEN")
+
+
 if __name__ == "__main__":
     check_python_syntax()
     check_frontend_static()
     check_catalog_and_assets()
     check_core_logic_and_render()
     check_live_server_smoke()
+    check_prod_admin_token_gate()
     print("\nPRECHECK PASSED!")
