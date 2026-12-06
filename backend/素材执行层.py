@@ -2,6 +2,7 @@
 # 铁律：不滤波、不降噪、不压缩、不加混响、不调音
 # 唯一允许的处理：循环补时长 + 接缝短交叉淡化（避免 click，不属于音质加工）
 
+import math
 import os
 import numpy as np
 
@@ -13,16 +14,34 @@ except ImportError:
     _sf = None
 
 
-def read_audio(path):
-    """读取音频为 float32 二维数组 (frames, channels) 和采样率；优先 soundfile，缺省回退 PyAV。"""
+def read_audio(path, max_frames=None, max_seconds=None):
+    """读取音频为 float32 二维数组 (frames, channels) 和采样率；优先 soundfile，缺省回退 PyAV。
+    传入 max_frames 或 max_seconds 时只解码前段，避免 10 分钟长录音只取 60s 却全轨解码。"""
     if _sf is not None:
-        return _sf.read(path, dtype="float32", always_2d=True)
+        if max_frames is None and max_seconds is None:
+            return _sf.read(path, dtype="float32", always_2d=True)
+        with _sf.SoundFile(path) as audio:
+            file_sr = int(audio.samplerate)
+            want = len(audio)
+            if max_seconds is not None:
+                want = min(want, max(1, int(math.ceil(file_sr * float(max_seconds)))))
+            if max_frames is not None:
+                want = min(want, max(1, int(max_frames)))
+            data = audio.read(want, dtype="float32", always_2d=True)
+            return data, file_sr
     import av
     container = av.open(path)
     try:
         stream = container.streams.audio[0]
         file_sr = int(stream.rate)
+        want = None
+        if max_seconds is not None:
+            want = max(1, int(math.ceil(file_sr * float(max_seconds))))
+        if max_frames is not None:
+            mf = max(1, int(max_frames))
+            want = mf if want is None else min(want, mf)
         chunks = []
+        decoded_frames = 0
         for frame in container.decode(audio=0):
             arr = frame.to_ndarray()
             if arr.ndim == 1:
@@ -36,11 +55,17 @@ def read_audio(path):
             else:
                 arr = arr.astype("float32")
             chunks.append(arr)
+            decoded_frames += len(arr)
+            if want is not None and decoded_frames >= want:
+                break
     finally:
         container.close()
     if not chunks:
         return np.zeros((0, 2), dtype="float32"), file_sr
-    return np.concatenate(chunks, axis=0).astype("float32"), file_sr
+    out = np.concatenate(chunks, axis=0).astype("float32")
+    if want is not None and len(out) > want:
+        out = out[:want]
+    return out, file_sr
 
 
 def write_wav(target, data, sr):
@@ -201,7 +226,9 @@ def _limit_to_allowed(items, allowed, scene, avoid):
 
 def load_loop(path, target_frames, sr):
     # 读取素材，循环到目标长度；只做声道对齐、采样率对齐与接缝等功率交叉淡化，不改音色
-    data, file_sr = read_audio(path)
+    # 只需要 target_frames 长度，只解码所需秒数+余量，避免长录音整轨解码
+    need_sec = (float(target_frames) / float(sr)) + 0.5
+    data, file_sr = read_audio(path, max_seconds=need_sec)
     if data.shape[1] == 1:
         data = np.repeat(data, 2, axis=1)
     elif data.shape[1] > 2:

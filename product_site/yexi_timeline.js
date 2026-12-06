@@ -36,24 +36,25 @@
           { path: "海浪_远海.hq.mp3", weight: 0.75, pan: 0, mode: "loop", density: 0.4 },
           { path: "夜风.hq.mp3", weight: 0.32, pan: 0.38, mode: "loop", density: 0.4 }
         ]},
-        { id: "sn2", name: "湖海柔浪", minutes: 5, transition: "crossfade", fadeSec: 5, tracks: [
-          { path: "海浪_湖海柔浪_451532.hq.mp3", weight: 0.78, pan: 0, mode: "loop", density: 0.4 }
+        { id: "sn2", name: "海夜低鸣", minutes: 5, transition: "crossfade", fadeSec: 5, tracks: [
+          { path: "海浪_远海.hq.mp3", weight: 0.68, pan: 0, mode: "loop", density: 0.4 },
+          { path: "雨中低鸣.hq.mp3", weight: 0.28, pan: -0.25, mode: "loop", density: 0.4 }
         ]},
         { id: "sn3", name: "溪流收尾", minutes: 5, transition: "crossfade", fadeSec: 5, tracks: [
-          { path: "溪流_野外溪水_180732.hq.mp3", weight: 0.7, pan: 0, mode: "loop", density: 0.4 }
+          { path: "溪流.hq.mp3", weight: 0.7, pan: 0, mode: "loop", density: 0.4 }
         ]}
       ]
     },
     {
       id: "rain_road",
-      name: "雨中读书",
+      name: "雨夜轻伴",
       segs: [
-        { id: "rr1", name: "乡村小雨", minutes: 3, transition: "crossfade", fadeSec: 4, tracks: [
-          { path: "乡村小雨.hq.mp3", weight: 0.62, pan: 0, mode: "loop", density: 0.4 }
+        { id: "rr1", name: "柔和细雨", minutes: 3, transition: "crossfade", fadeSec: 4, tracks: [
+          { path: "柔和雨.hq.mp3", weight: 0.65, pan: 0, mode: "loop", density: 0.4 }
         ]},
-        { id: "rr2", name: "雨 + 翻书", minutes: 5, transition: "crossfade", fadeSec: 4, tracks: [
+        { id: "rr2", name: "雨 + 麦套轻扫", minutes: 5, transition: "crossfade", fadeSec: 4, tracks: [
           { path: "柔和雨.hq.mp3", weight: 0.6, pan: 0, mode: "loop", density: 0.4 },
-          { path: "ASMR_翻书多人_575764.hq.mp3", weight: 0.34, pan: -0.3, mode: "intermittent", density: 0.4 }
+          { path: "ASMR_麦套轻扫抓挠_803595.hq.mp3", weight: 0.34, pan: -0.3, mode: "loop", density: 0.4 }
         ]},
         { id: "rr3", name: "夜风收尾", minutes: 5, transition: "crossfade", fadeSec: 5, tracks: [
           { path: "夜风.hq.mp3", weight: 0.7, pan: 0, mode: "loop", density: 0.4 }
@@ -399,6 +400,19 @@
     this.toast("试听衔接：" + Math.round(lead) + " 秒后切入「" + nextSeg.name + "」");
   };
 
+  YexiTimeline.prototype._nextSegmentName = function() {
+    var used = {};
+    for (var i = 0; i < this.segments.length; i++) {
+      var nm = this.segments[i] && this.segments[i].name;
+      if (nm) used[nm] = true;
+    }
+    var n = this.segments.length + 1;
+    while (used["第 " + n + " 段"]) {
+      n += 1;
+    }
+    return "第 " + n + " 段";
+  };
+
   YexiTimeline.prototype.addSegment = function(segData, afterIndex) {
     if (this.segments.length >= MAX_SEGMENTS) {
       this.toast("最多拼 " + MAX_SEGMENTS + " 段，足够陪伴一整夜了");
@@ -409,15 +423,17 @@
       : this.segments.length;
 
     var base = segData;
+    var nextName = this._nextSegmentName();
     if (!base) {
       var ref = this.segments[clamp(insertAt - 1, 0, this.segments.length - 1)];
       if (ref) {
-        base = cloneSegment(ref, "第 " + (this.segments.length + 1) + " 段");
+        base = cloneSegment(ref, nextName);
+        base.name = nextName;
         base.id = genId();
       } else {
         // 空白轨道上加段：先给一段空壳，让用户自己挑声音，别默认塞雨声
         base = cloneSegment({
-          name: "第 " + (this.segments.length + 1) + " 段",
+          name: nextName,
           minutes: 3,
           transition: "crossfade",
           fadeSec: 4,
@@ -425,7 +441,7 @@
         });
       }
     } else {
-      base = cloneSegment(base);
+      base = cloneSegment(base, nextName);
       base.id = genId();
     }
 

@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>夜息 · 做拼接</title>
-<link rel="stylesheet" href="theme.css?v=13">
+<link rel="stylesheet" href="theme.css?v=328fbdb591b4">
 <style>
   .card {
     background: var(--y-glass);
@@ -1064,12 +1064,12 @@
 
 <div class="tabbar"></div>
 
-<script src="auth_ui.js"></script>
-<script src="yexi_shell.js"></script>
-<script src="yexi_catalog.js?v=44"></script>
-<script src="yexi_mixer.js?v=14"></script>
-<script src="yexi_timeline.js?v=5"></script>
-<script src="pay_ui.js?v=5"></script>
+<script src="auth_ui.js?v=9dc0a4c36a6d"></script>
+<script src="yexi_shell.js?v=2517923cb20d"></script>
+<script src="yexi_catalog.js?v=e764d8eaddfe"></script>
+<script src="yexi_mixer.js?v=91dec4313cd3"></script>
+<script src="yexi_timeline.js?v=76b9e7d328aa"></script>
+<script src="pay_ui.js?v=b4bcd4fc893a"></script>
 <script>
 var API = YEXI_API;
 var LOCAL_STITCH_WORKS_KEY = "yexi_timeline_works_v1";
@@ -1522,7 +1522,15 @@ timeline = new YexiTimeline({
   toast: showToast,
   onPreload: function(nextTracks) {
     if (mixer && Array.isArray(nextTracks) && nextTracks.length > 0) {
-      mixer.preloadTracks(nextTracks).catch(function() {});
+      var keep = [];
+      for (var ti = 0; ti < tracks.length; ti++) {
+        if (tracks[ti] && tracks[ti].path) keep.push(tracks[ti].path);
+      }
+      for (var ni = 0; ni < nextTracks.length; ni++) {
+        if (nextTracks[ni] && nextTracks[ni].path) keep.push(nextTracks[ni].path);
+      }
+      mixer.releaseUnusedBuffers(keep);
+      mixer.preloadTracks(nextTracks, 2).catch(function() {});
     }
   },
   onTransitionState: function(active, label) {
@@ -1537,6 +1545,17 @@ timeline = new YexiTimeline({
     for (var i = 0; i < rawTracks.length; i++) {
       var tr = normalizeTrackObj(rawTracks[i]);
       if (tr && !seen[tr.path]) { seen[tr.path] = true; tracks.push(tr); }
+    }
+    if (mixer && timeline && timeline.segments && timeline.segments.length > 0) {
+      var keep = [];
+      for (var k = 0; k < tracks.length; k++) keep.push(tracks[k].path);
+      var nextSeg = timeline.segments[(index + 1) % timeline.segments.length];
+      if (nextSeg && Array.isArray(nextSeg.tracks)) {
+        for (var j = 0; j < nextSeg.tracks.length; j++) {
+          if (nextSeg.tracks[j] && nextSeg.tracks[j].path) keep.push(nextSeg.tracks[j].path);
+        }
+      }
+      mixer.releaseUnusedBuffers(keep);
     }
     syncEngine(transitionOpts);
     renderSegmentEditor();

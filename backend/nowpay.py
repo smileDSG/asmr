@@ -25,6 +25,7 @@ import time
 import urllib.parse
 
 import auth_db
+import storage_paths
 
 _ORDER_LOCK = threading.Lock()
 
@@ -61,7 +62,7 @@ M_PURCHASE_QUERY = "alipay.aipay.nowpaydirect.purchase.query"
 
 # 本地保存每次下单的请求号——查交易号(purchase.query)要用原请求号，
 # 不然超过 30 分钟就查不到了。比赛提交要填支付宝交易号，靠它取。
-ORDERS_FILE = os.path.join(BASE, "data", "nowpay_orders.json")
+ORDERS_FILE = os.path.join(storage_paths.DATA_DIR, "nowpay_orders.json")
 
 
 def load_config():

@@ -12,8 +12,10 @@ import re
 import secrets
 import threading
 
+import storage_paths
+
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-MEM_DIR = os.path.join(BASE, "memory")
+MEM_DIR = storage_paths.MEM_DIR
 _FILE_LOCK = threading.Lock()
 
 

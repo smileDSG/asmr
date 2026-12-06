@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>配方广场 · 夜息</title>
-<link rel="stylesheet" href="theme.css?v=13">
+<link rel="stylesheet" href="theme.css?v=328fbdb591b4">
 <style>
 /* =========================================================
    配方广场：画面在前，参数在后
@@ -1202,9 +1202,9 @@
 
 <div class="tabbar"></div>
 
-<script src="auth_ui.js"></script>
-<script src="yexi_shell.js"></script>
-<script src="yexi_catalog.js"></script>
+<script src="auth_ui.js?v=9dc0a4c36a6d"></script>
+<script src="yexi_shell.js?v=2517923cb20d"></script>
+<script src="yexi_catalog.js?v=e764d8eaddfe"></script>
 <script>
 var API = YEXI_API;
 initAuthBar("community.html");
@@ -1224,23 +1224,23 @@ var RECIPES = [
     ]
   },
   {
-    id: "r2", title: "雨打树叶", author: "夜息", group: "雨声", isOfficial: true,
+    id: "r2", title: "柔雨微风", author: "夜息", group: "雨声", isOfficial: true,
     img: "img/raindrops-macro.jpg", accent: "#5fa896",
-    say: "想要雨落在树叶上的声音，有细碎颗粒感", tags: ["雨声", "树叶", "颗粒"],
-    desc: "雨滴打在树叶上的细碎声，比纯雨幕多一点清脆层次。",
+    say: "想要轻柔的雨声配一点晚风", tags: ["雨声", "微风", "柔和"],
+    desc: "柔和雨幕垫底，混一点林间晚风，不刺耳也不闷。",
     items: [
-      { path: "备选_大雨打树叶_CC0.mp3", weight: 0.7, pan: -0.25, mode: "loop", density: 0.4 },
-      { path: "母带_城市夜雨_CC0.mp3", weight: 0.3, pan: 0.1, mode: "loop", density: 0.4 }
+      { path: "柔和雨.hq.mp3", weight: 0.7, pan: -0.2, mode: "loop", density: 0.4 },
+      { path: "夜风.hq.mp3", weight: 0.3, pan: 0.25, mode: "loop", density: 0.4 }
     ]
   },
   {
     id: "r3", title: "远海放空", author: "夜息", group: "自然", isOfficial: true,
     img: "img/ocean-waves.jpg", accent: "#5889d6",
     say: "太累了，想听远处的海浪，什么都不想", tags: ["海浪", "放空", "自然"],
-    desc: "远处的海浪一层层推过来，声音从远处传来，适合放空和发呆。",
+    desc: "远处的海浪一层层推过来，配一点轻柔夜风，适合放空和发呆。",
     items: [
       { path: "海浪_远海.hq.mp3", weight: 0.7, pan: 0, mode: "loop", density: 0.4 },
-      { path: "海浪_黑海.hq.mp3", weight: 0.3, pan: -0.22, mode: "loop", density: 0.4 }
+      { path: "夜风.hq.mp3", weight: 0.3, pan: -0.22, mode: "loop", density: 0.4 }
     ]
   },
   {
@@ -1441,13 +1441,6 @@ function canDeletePost(r) {
   return false;
 }
 
-function formatPanShort(pan) {
-  var p = parseFloat(pan) || 0;
-  var pct = Math.round(Math.abs(p) * 100);
-  if (pct < 5) return "正中";
-  return (p < 0 ? "左" : "右") + pct + "%";
-}
-
 // 一层一行：名字、比例条、百分比、声像。比一排胶囊好读，也看得出谁多谁少
 function formatRecipeRows(items) {
   var html = "";
@@ -1455,7 +1448,7 @@ function formatRecipeRows(items) {
     var it = items[i];
     var m = ySoundMeta(it.path);
     var w = Math.round((it.weight || 0) * 100);
-    var pan = formatPanShort(it.pan);
+    var pan = yFormatPanShort(it.pan);
     var panText = pan;
     if (it.mode === "intermittent") {
       panText = pan + " · 偶发";
@@ -2294,6 +2287,9 @@ function openDetail(r) {
     html += '<button type="button" class="y-btn-primary" id="u_' + r.id + '">↻ Remix 微调</button>';
   }
   html += '<button type="button" class="y-btn-ghost" id="dp_' + r.id + '">' + ICON_PLAY + '<span>试听这段</span></button>';
+  if (segCnt >= 2 && Array.isArray(r.segments) && r.segments.length >= 2) {
+    html += '<button type="button" class="y-btn-ghost" id="dp_trans_' + r.id + '">试听转场</button>';
+  }
   html += '<button type="button" class="y-btn-ghost" id="c_' + r.id + '">声音明信片</button>';
   html += "</div>";
 
@@ -2340,6 +2336,13 @@ function openDetail(r) {
     useIt(r);
   };
   document.getElementById("dp_" + r.id).onclick = function() { preview(r); };
+  var dptBtn = document.getElementById("dp_trans_" + r.id);
+  if (dptBtn) {
+    dptBtn.onclick = function() {
+      var seg0Dur = (Number(r.segments[0] && r.segments[0].minutes) || 3) * 60;
+      preview(r, Math.max(0, seg0Dur - 10));
+    };
+  }
   document.getElementById("c_" + r.id).onclick = function() {
     var msg = document.getElementById("dm_" + r.id);
     if (r.items_locked) {
@@ -2394,7 +2397,10 @@ function setPreviewBtn(btn, playing, label) {
   btn.innerHTML = (playing ? ICON_PAUSE : ICON_PLAY) + '<span>' + label + '</span>';
 }
 
+var previewReqSeq = 0;
+
 function stopCurrentPreview() {
+  previewReqSeq += 1;
   if (activePreviewAudio) {
     activePreviewAudio.pause();
     activePreviewAudio.onended = null;
@@ -2408,26 +2414,30 @@ function stopCurrentPreview() {
   }
 }
 
-function preview(r) {
+function preview(r, startSec) {
   var msg = document.getElementById("m_" + r.id) || document.getElementById("dm_" + r.id);
-  if (activePreviewId === r.id && activePreviewAudio) {
+  var isTransitionJump = typeof startSec === "number" && startSec > 0;
+  if (activePreviewId === r.id && activePreviewAudio && !isTransitionJump) {
     stopCurrentPreview();
     if (msg) msg.textContent = "已暂停试听";
     ySetAmbient(r.img, r.accent, false);
     return;
   }
   stopCurrentPreview();
+  var reqSeq = ++previewReqSeq;
   if (msg) msg.textContent = "正在准备试听…";
 
-  var usePlayApi = !!(r.isUserPost && r.items_locked);
+  var startVal = typeof startSec === "number" ? Math.max(0, startSec) : 0;
+  var usePlayApi = !!r.isUserPost;
   var req = usePlayApi
-    ? yPost("/api/play", { post_id: r.id, title: r.title, seconds: 20 })
-    : yPost("/api/preview", { items: r.items, seconds: 20 });
+    ? yPost("/api/play", { post_id: r.id, title: r.title, seconds: 20, start: startVal })
+    : yPost("/api/preview", { items: r.items, seconds: 20, start: startVal });
 
   req
     .then(function(res) { return res.json(); })
     .then(function(d) {
-      if (d.error) { if (msg) msg.textContent = d.error; return; }
+      if (reqSeq !== previewReqSeq) return;
+      if (!d || d.error) { if (msg) msg.textContent = (d && d.error) || "试听失败"; return; }
       var rawAudio = d.audio || "/api/preview_audio";
       var audioUrl = API + rawAudio + (usePlayApi ? "" : ((rawAudio.indexOf("?") === -1 ? "?" : "&") + "t=" + Date.now()));
       if (!sharedPreviewAudio) sharedPreviewAudio = new Audio();
@@ -2438,10 +2448,14 @@ function preview(r) {
       setPreviewBtn(document.getElementById("p_" + r.id), true, "暂停试听");
       setPreviewBtn(document.getElementById("fk_play_" + r.id), true, "暂停试听");
       setPreviewBtn(document.getElementById("dp_" + r.id), true, "暂停");
-      activePreviewAudio.play().catch(function() {});
+      activePreviewAudio.play().catch(function() {
+        if (reqSeq !== previewReqSeq) return;
+        if (msg) msg.textContent = "请再点一次试听按钮播放";
+      });
       ySetAmbient(r.img, r.accent, true);
-      if (msg) msg.textContent = "正在试听「" + r.title + "」";
+      if (msg) msg.textContent = (isTransitionJump ? "正在试听转场「" : "正在试听「") + r.title + "」";
       activePreviewAudio.onended = function() {
+        if (reqSeq !== previewReqSeq) return;
         setPreviewBtn(document.getElementById("p_" + r.id), false, "试听");
         setPreviewBtn(document.getElementById("fk_play_" + r.id), false, "试听");
         setPreviewBtn(document.getElementById("dp_" + r.id), false, "试听这段");
@@ -2451,7 +2465,10 @@ function preview(r) {
         if (msg) msg.textContent = "试听结束 · 可点「借我一晚」收藏或进工坊微调";
       };
     })
-    .catch(function(e) { if (msg) msg.textContent = "连接失败：" + e.message; });
+    .catch(function(e) {
+      if (reqSeq !== previewReqSeq) return;
+      if (msg) msg.textContent = "连接失败：" + e.message;
+    });
 }
 
 var forksModal = document.getElementById("forksModal");

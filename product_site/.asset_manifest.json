@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "assets": {
+    "app_entry.js": "50135347427a",
+    "auth_ui.js": "9dc0a4c36a6d",
+    "feedback_ui.js": "9f58a72ac862",
+    "pay_ui.js": "b4bcd4fc893a",
+    "theme.css": "328fbdb591b4",
+    "yexi_catalog.js": "e764d8eaddfe",
+    "yexi_mixer.js": "91dec4313cd3",
+    "yexi_shell.js": "2517923cb20d",
+    "yexi_timeline.js": "76b9e7d328aa"
+  }
+}

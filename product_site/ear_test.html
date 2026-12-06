@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>夜息 · 听觉图鉴</title>
-<link rel="stylesheet" href="theme.css?v=13">
+<link rel="stylesheet" href="theme.css?v=328fbdb591b4">
 <style>
   .wrap-test {
     position: relative;
@@ -495,10 +495,10 @@
 
 <div class="tabbar"></div>
 
-<script src="auth_ui.js"></script>
-<script src="yexi_shell.js"></script>
-<script src="yexi_catalog.js"></script>
-<script src="yexi_mixer.js?v=13"></script>
+<script src="auth_ui.js?v=9dc0a4c36a6d"></script>
+<script src="yexi_shell.js?v=2517923cb20d"></script>
+<script src="yexi_catalog.js?v=e764d8eaddfe"></script>
+<script src="yexi_mixer.js?v=91dec4313cd3"></script>
 <script>
 var API = YEXI_API;
 var EAR_PROFILE_KEY = "yezi_ear_profile_v1";
@@ -513,67 +513,68 @@ initYexiTabbar("ear_test.html");
 initAmbientStage("img/night-lake-stars.jpg", "#e9b783");
 
 // 盲听配对原则：前 4 组同源对比质感（暖/脆/空间/自然），第 5 组测试「纯自然白噪音 vs 无人声近耳情境」偏好。
+// 全部使用免费层 CC0 素材，确保未解锁用户也能顺畅完成测试与试听专属报告。
 var ROUNDS = [
   {
     dim: "雨幕质感",
     title: "同样是雨，哪一种落法更让你松弛？",
-    sub: "A 疏落轻缓 · B 带细碎颗粒",
+    sub: "A 绵密轻柔 · B 暖厚夜雨",
     a: {
-      path: "乡村小雨.hq.mp3",
-      badge: "方案 A · 疏落轻缓",
-      title: "檐下乡村小雨",
-      desc: "轻缓疏落的雨点，像安静的檐下细雨"
+      path: "柔和雨.hq.mp3",
+      badge: "方案 A · 绵密轻柔",
+      title: "柔和雨幕",
+      desc: "绵密轻柔，像盖着薄毯一样温和不刺耳"
     },
     b: {
-      path: "备选_大雨打树叶_CC0.mp3",
-      badge: "方案 B · 细碎颗粒",
-      title: "雨落枝叶声",
-      desc: "雨滴落在树叶上的细碎颗粒感，层次更清晰"
+      path: "母带_城市夜雨_CC0.mp3",
+      badge: "方案 B · 暖厚夜雨",
+      title: "城市夜雨",
+      desc: "窗外暖厚的绵柔雨幕，带着细碎雨点层次"
     }
   },
   {
     dim: "空间距离",
-    title: "同样是海浪，你更喜欢哪种距离感？",
-    sub: "A 近处平稳拍岸 · B 远处一层层推来",
+    title: "同样是自然水风，你更喜欢哪种开阔感？",
+    sub: "A 远方海浪涌来 · B 林间波浪风",
     a: {
-      path: "海浪_湖海柔浪_451532.hq.mp3",
-      badge: "方案 A · 近岸平稳",
-      title: "湖海柔浪",
-      desc: "平稳拍岸的轻柔水浪，像就在脚边缓缓漫过"
+      path: "海浪_远海.hq.mp3",
+      badge: "方案 A · 远方开阔",
+      title: "远方夜海潮汐",
+      desc: "从远处海面一层层推来的潮声，开阔平稳"
     },
     b: {
-      path: "海浪_远海.hq.mp3",
-      badge: "方案 B · 远方开阔",
-      title: "远方夜海潮汐",
-      desc: "从远处海面一层层推来的潮声，更开阔"
+      path: "林风_树林波浪风_637989.hq.mp3",
+      badge: "方案 B · 林海涌动",
+      title: "松林风涛",
+      desc: "风穿过松林的起伏涌动，像置身森林深处"
     }
   },
   {
     dim: "深夜氛围",
-    title: "同样是炉火，哪种火声更安心？",
-    sub: "A 极轻余烬 · B 带一点木柴噼啪",
+    title: "同样是深夜底声，哪种陪伴更安心？",
+    sub: "A 温暖壁炉低燃 · B 轻柔夏夜虫鸣",
     a: {
-      path: "炉火_夜营氛围_766127.hq.mp3",
-      badge: "方案 A · 极轻余烬",
-      title: "夜营微火",
-      desc: "极轻柔平稳的余烬声，几乎没有任何突起"
+      path: "炉火_壁炉低燃_836535.hq.mp3",
+      badge: "方案 A · 温暖炉火",
+      title: "壁炉低燃",
+      desc: "温暖稳重的木柴低燃声，带着室内安心感"
     },
     b: {
-      path: "炉火_营地篝火_62487.hq.mp3",
-      badge: "方案 B · 轻微噼啪",
-      title: "营地篝火",
-      desc: "木柴燃烧带一点轻微噼啪，多一点生气"
+      path: "虫鸣.hq.mp3",
+      badge: "方案 B · 夏夜院落",
+      title: "夏夜虫鸣",
+      desc: "像小时候院子里的夏夜，安静中有生机"
     }
   },
   {
     dim: "音色底色",
-    title: "同样是流水，哪种质感更合胃口？",
-    sub: "A 平稳宽缓 · B 清亮通透",
+    title: "同样是自然声底，哪种质感更合胃口？",
+    sub: "A 暖厚低鸣包裹 · B 清亮山涧溪流",
     a: {
-      path: "溪流_柔和河水_707576.hq.mp3",
-      badge: "方案 A · 平稳宽缓",
-      title: "柔和河水",
-      desc: "宽阔缓流，平稳不刺耳，像厚毯一样裹着"
+      path: "雨中低鸣.hq.mp3",
+      badge: "方案 A · 低频包裹",
+      title: "暖夜低鸣",
+      desc: "柔和的低频包裹感，像厚毯一样把杂音隔开"
     },
     b: {
       path: "溪流.hq.mp3",
@@ -585,18 +586,18 @@ var ROUNDS = [
   {
     dim: "情境陪伴",
     title: "睡前思绪停不下来时，哪种陪伴更放松？",
-    sub: "A 纯自然无人白噪音 · B 无人声近耳情境（梳发 / 采耳 / 翻书）",
+    sub: "A 纯自然无人夜风 · B 无人声近耳情境（麦套轻扫 / 采耳）",
     a: {
-      path: "林风_树林波浪风_637989.hq.mp3",
+      path: "夜风.hq.mp3",
       badge: "方案 A · 纯自然无人",
-      title: "松林风涛",
-      desc: "完全无人的林间风声，零社交感、专注遮蔽外界杂音"
+      title: "林间夜风",
+      desc: "完全无人的林间夜风，零社交感、专注遮蔽外界杂音"
     },
     b: {
-      path: "ASMR_毛刷梳发_765369.hq.mp3",
+      path: "ASMR_麦套轻扫抓挠_803595.hq.mp3",
       badge: "方案 B · 无人声轻情境",
-      title: "毛刷轻柔梳发",
-      desc: "近耳轻柔梳发的细腻触发感，像被温柔照顾、帮你放空杂念"
+      title: "麦套轻扫",
+      desc: "近耳绵密的轻扫触感，像被温柔照顾、帮你放空杂念"
     }
   }
 ];
@@ -620,15 +621,15 @@ var ARCHETYPES = {
     id: "forest_drops",
     name: "林间听滴型",
     icon: "🍃",
-    tagline: "你对细微颗粒与自然层次很敏锐，喜欢有画面感的森林雨夜。",
-    prompt: "想要雨落在树叶上的声音，加一点林间轻风，柔和好睡",
+    tagline: "你对细微层次与自然呼吸感很敏锐，喜欢有画面感的森林雨夜。",
+    prompt: "想要柔和雨声配一点林间风声，柔和好睡",
     intent: { scene: "rain", mood: "relax", warmth: "neutral", dynamics: "gentle" },
     img: "img/dark-forest-lake.jpg",
     accent: "#5fa896",
     tracks: [
-      { path: "柔和雨.hq.mp3", weight: 0.6, pan: 0, mode: "loop", density: 0.4 },
-      { path: "备选_大雨打树叶_CC0.mp3", weight: 0.45, pan: -0.32, mode: "loop", density: 0.4 },
-      { path: "夜风.hq.mp3", weight: 0.3, pan: 0.34, mode: "loop", density: 0.4 }
+      { path: "柔和雨.hq.mp3", weight: 0.62, pan: 0, mode: "loop", density: 0.4 },
+      { path: "林风_树林波浪风_637989.hq.mp3", weight: 0.38, pan: -0.28, mode: "loop", density: 0.4 },
+      { path: "夜风.hq.mp3", weight: 0.25, pan: 0.32, mode: "loop", density: 0.4 }
     ]
   },
   deep_ocean: {
@@ -655,7 +656,7 @@ var ARCHETYPES = {
     img: "img/moon-water.jpg",
     accent: "#9b85d6",
     tracks: [
-      { path: "乡村小雨.hq.mp3", weight: 0.5, pan: -0.1, mode: "loop", density: 0.4 },
+      { path: "柔和雨.hq.mp3", weight: 0.5, pan: -0.1, mode: "loop", density: 0.4 },
       { path: "虫鸣.hq.mp3", weight: 0.45, pan: -0.4, mode: "intermittent", density: 0.5 },
       { path: "夜风.hq.mp3", weight: 0.3, pan: 0.36, mode: "loop", density: 0.4 }
     ]
@@ -693,29 +694,29 @@ var ARCHETYPES = {
     name: "午夜疗愈馆型",
     icon: "🪶",
     tagline: "无人声的温柔近耳触感最能清空焦虑，像在静谧夜色里被轻轻照顾。",
-    prompt: "脑子停不下来，想要柔和夜雨垫底，加一点轻柔采耳和羽毛轻拂",
+    prompt: "脑子停不下来，想要柔和夜雨垫底，加一点轻柔采耳和麦套轻扫",
     intent: { scene: "asmr", mood: "relax", warmth: "warm", dynamics: "steady" },
     img: "img/asmr-earpick.jpg",
     accent: "#c792ea",
     tracks: [
       { path: "柔和雨.hq.mp3", weight: 0.48, pan: 0, mode: "loop", density: 0.4 },
       { path: "ASMR_采耳_690078.hq.mp3", weight: 0.50, pan: -0.22, mode: "intermittent", density: 0.48 },
-      { path: "ASMR_羽毛轻拂_708086.hq.mp3", weight: 0.36, pan: 0.28, mode: "intermittent", density: 0.35 }
+      { path: "ASMR_麦套轻扫抓挠_803595.hq.mp3", weight: 0.36, pan: 0.28, mode: "loop", density: 0.4 }
     ]
   },
   rainy_study: {
     id: "rainy_study",
     name: "雨夜书房型",
     icon: "📖",
-    tagline: "一点无人声的生活情境最能安放思绪，窗外细雨配翻书与轻写自带松弛感。",
-    prompt: "想要雨夜书房的氛围，窗外有柔和雨声，伴着翻书和轻柔铅笔写字",
+    tagline: "一点无人声的温柔陪伴最能安放思绪，窗外细雨配壁炉轻燃自带松弛感。",
+    prompt: "想要雨夜壁炉的氛围，窗外有柔和雨声，伴着轻微炉火",
     intent: { scene: "asmr", mood: "focus", warmth: "neutral", dynamics: "steady" },
     img: "img/notebook-desk.jpg?v=2",
     accent: "#76b39d",
     tracks: [
       { path: "柔和雨.hq.mp3", weight: 0.50, pan: 0, mode: "loop", density: 0.4 },
-      { path: "ASMR_翻书多人_575764.hq.mp3", weight: 0.52, pan: -0.24, mode: "loop", density: 0.4 },
-      { path: "ASMR_铅笔写字柔_336381.hq.mp3", weight: 0.34, pan: 0.30, mode: "intermittent", density: 0.42 }
+      { path: "炉火_壁炉低燃_836535.hq.mp3", weight: 0.50, pan: -0.22, mode: "loop", density: 0.4 },
+      { path: "夜风.hq.mp3", weight: 0.30, pan: 0.28, mode: "loop", density: 0.4 }
     ]
   }
 };

@@ -14,7 +14,10 @@ import json
 import os
 import secrets
 import sqlite3
+import threading
 import time
+
+import storage_paths
 
 _TZ_CN = timezone(timedelta(hours=8))
 
@@ -24,7 +27,7 @@ def _today_str():
     return datetime.now(_TZ_CN).strftime("%Y-%m-%d")
 
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DATA_DIR = os.path.join(BASE, "data")
+DATA_DIR = storage_paths.DATA_DIR
 DB_PATH = os.path.join(DATA_DIR, "users.db")
 
 PBKDF2_ROUNDS = 600000  # OWASP 对 PBKDF2-HMAC-SHA256 的建议迭代数
@@ -38,17 +41,54 @@ MAX_PASSWORD_LEN = 128  # 限制过长密码，防 CPU 耗尽
 MIN_PASSWORD_LEN = 8
 
 
+_DB_STATS_LOCK = threading.Lock()
+_DB_STATS = {
+    "write_count": 0,
+    "lock_errors": 0,
+    "slow_writes": 0,
+    "max_write_ms": 0.0,
+    "total_write_ms": 0.0,
+}
+
+
+def _record_write_stat(elapsed_ms, lock_err=False):
+    with _DB_STATS_LOCK:
+        _DB_STATS["write_count"] += 1
+        _DB_STATS["total_write_ms"] += elapsed_ms
+        if elapsed_ms > _DB_STATS["max_write_ms"]:
+            _DB_STATS["max_write_ms"] = elapsed_ms
+        if elapsed_ms >= 50.0:
+            _DB_STATS["slow_writes"] += 1
+        if lock_err:
+            _DB_STATS["lock_errors"] += 1
+
+
+def get_db_stats():
+    with _DB_STATS_LOCK:
+        cnt = _DB_STATS["write_count"]
+        avg_ms = (_DB_STATS["total_write_ms"] / cnt) if cnt else 0.0
+        return {
+            "write_count": cnt,
+            "lock_errors": _DB_STATS["lock_errors"],
+            "slow_writes": _DB_STATS["slow_writes"],
+            "max_write_ms": round(_DB_STATS["max_write_ms"], 2),
+            "avg_write_ms": round(avg_ms, 2),
+        }
+
+
 def connect():
     if not os.path.isdir(DATA_DIR):
-        os.makedirs(DATA_DIR)
+        os.makedirs(DATA_DIR, exist_ok=True)
     conn = sqlite3.connect(DB_PATH, timeout=15.0)
-    conn.execute("PRAGMA journal_mode=WAL")  # 并发读写更稳
     conn.execute("PRAGMA busy_timeout=15000")
+    conn.execute("PRAGMA synchronous=NORMAL")
+    conn.execute("PRAGMA temp_store=MEMORY")
     return conn
 
 
 def init_db():
     conn = connect()
+    conn.execute("PRAGMA journal_mode=WAL")  # 只在初始化时配置一次 WAL，避免每次 connect 都争抢锁
     conn.execute("""
         CREATE TABLE IF NOT EXISTS users (
             id            INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -360,13 +400,21 @@ def login(username, password):
 def create_session(user_id):
     token = secrets.token_urlsafe(TOKEN_BYTES)
     now = time.time()
+    t0 = time.monotonic()
+    lock_err = False
     conn = connect()
-    conn.execute(
-        "INSERT INTO sessions(token, user_id, created_at, expires_at) VALUES(?,?,?,?)",
-        (token, user_id, now, now + SESSION_SECONDS),
-    )
-    conn.commit()
-    conn.close()
+    try:
+        conn.execute(
+            "INSERT INTO sessions(token, user_id, created_at, expires_at) VALUES(?,?,?,?)",
+            (token, user_id, now, now + SESSION_SECONDS),
+        )
+        conn.commit()
+    except sqlite3.OperationalError:
+        lock_err = True
+        raise
+    finally:
+        conn.close()
+        _record_write_stat((time.monotonic() - t0) * 1000.0, lock_err=lock_err)
     return token
 
 
@@ -764,6 +812,8 @@ def reserve_free_quota(keys, limits_map):
         return False, {"used": 0, "limit": 0, "left": 0, "by_key": {}}
     day = _today_str()
     marks = ",".join("?" for _ in clean_keys)
+    t0 = time.monotonic()
+    lock_err = False
     conn = connect()
     conn.isolation_level = None
     try:
@@ -790,6 +840,13 @@ def reserve_free_quota(keys, limits_map):
             used_map[k] = used_map.get(k, 0) + 1
         conn.execute("COMMIT")
         return True, _quota_snapshot(used_map, clean_keys, limits_map)
+    except sqlite3.OperationalError:
+        lock_err = True
+        try:
+            conn.execute("ROLLBACK")
+        except Exception:
+            pass
+        raise
     except Exception:
         try:
             conn.execute("ROLLBACK")
@@ -798,6 +855,7 @@ def reserve_free_quota(keys, limits_map):
         raise
     finally:
         conn.close()
+        _record_write_stat((time.monotonic() - t0) * 1000.0, lock_err=lock_err)
 
 
 def refund_free_quota(keys):
@@ -806,6 +864,8 @@ def refund_free_quota(keys):
     if not clean_keys:
         return
     day = _today_str()
+    t0 = time.monotonic()
+    lock_err = False
     conn = connect()
     conn.isolation_level = None
     try:
@@ -816,6 +876,13 @@ def refund_free_quota(keys):
                 (k, day),
             )
         conn.execute("COMMIT")
+    except sqlite3.OperationalError:
+        lock_err = True
+        try:
+            conn.execute("ROLLBACK")
+        except Exception:
+            pass
+        raise
     except Exception:
         try:
             conn.execute("ROLLBACK")
@@ -824,6 +891,7 @@ def refund_free_quota(keys):
         raise
     finally:
         conn.close()
+        _record_write_stat((time.monotonic() - t0) * 1000.0, lock_err=lock_err)
 
 
 def merge_daily_quota(from_keys, to_key):
@@ -835,6 +903,8 @@ def merge_daily_quota(from_keys, to_key):
     all_keys = _dedup_keys(sources + [to_k])
     day = _today_str()
     marks = ",".join("?" for _ in all_keys)
+    t0 = time.monotonic()
+    lock_err = False
     conn = connect()
     conn.isolation_level = None
     try:
@@ -853,6 +923,13 @@ def merge_daily_quota(from_keys, to_key):
                 (to_k, day, max_used),
             )
         conn.execute("COMMIT")
+    except sqlite3.OperationalError:
+        lock_err = True
+        try:
+            conn.execute("ROLLBACK")
+        except Exception:
+            pass
+        raise
     except Exception:
         try:
             conn.execute("ROLLBACK")
@@ -861,6 +938,7 @@ def merge_daily_quota(from_keys, to_key):
         raise
     finally:
         conn.close()
+        _record_write_stat((time.monotonic() - t0) * 1000.0, lock_err=lock_err)
 
 
 def create_audio_lineage(user_id, client_id, ip, initial_edits=3):
@@ -1031,17 +1109,25 @@ def claim_guest_lineages(client_id, user_id):
 def save_memory(user_id, kind, data):
     import json
 
+    t0 = time.monotonic()
+    lock_err = False
     conn = connect()
-    conn.execute(
-        """
-        INSERT INTO user_memory(user_id, kind, data, updated_at) VALUES(?,?,?,?)
-        ON CONFLICT(user_id, kind) DO UPDATE SET data=excluded.data,
-        updated_at=excluded.updated_at
-    """,
-        (user_id, kind, json.dumps(data, ensure_ascii=False), time.time()),
-    )
-    conn.commit()
-    conn.close()
+    try:
+        conn.execute(
+            """
+            INSERT INTO user_memory(user_id, kind, data, updated_at) VALUES(?,?,?,?)
+            ON CONFLICT(user_id, kind) DO UPDATE SET data=excluded.data,
+            updated_at=excluded.updated_at
+        """,
+            (user_id, kind, json.dumps(data, ensure_ascii=False), time.time()),
+        )
+        conn.commit()
+    except sqlite3.OperationalError:
+        lock_err = True
+        raise
+    finally:
+        conn.close()
+        _record_write_stat((time.monotonic() - t0) * 1000.0, lock_err=lock_err)
 
 
 def load_memory(user_id, kind):
@@ -1212,6 +1298,8 @@ def create_community_post(post_dict):
     diff_summary = post_dict.get("diff_summary") or []
     recipe_hash = post_dict.get("recipe_hash") or normalize_recipe_hash(items)
 
+    t0 = time.monotonic()
+    lock_err = False
     conn = connect()
     try:
         conn.execute(
@@ -1244,8 +1332,12 @@ def create_community_post(post_dict):
             ),
         )
         conn.commit()
+    except sqlite3.OperationalError:
+        lock_err = True
+        raise
     finally:
         conn.close()
+        _record_write_stat((time.monotonic() - t0) * 1000.0, lock_err=lock_err)
     return get_community_post_raw(post_dict["id"])
 
 
@@ -1607,6 +1699,8 @@ def toggle_community_vote(post_id, tag, delta, voter_key=None):
         return {k: 0 for k in ALLOWED_VOTE_TAGS}, False
     delta = 1 if int(delta) >= 1 else -1
 
+    t0 = time.monotonic()
+    lock_err = False
     conn = connect()
     try:
         voted_on = False
@@ -1668,8 +1762,12 @@ def toggle_community_vote(post_id, tag, delta, voter_key=None):
         conn.commit()
         counts = get_post_vote_counts(conn, post_id)
         return counts, voted_on
+    except sqlite3.OperationalError:
+        lock_err = True
+        raise
     finally:
         conn.close()
+        _record_write_stat((time.monotonic() - t0) * 1000.0, lock_err=lock_err)
 
 
 def migrate_legacy_community(posts_list, votes_dict):

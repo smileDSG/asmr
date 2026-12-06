@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>我的 ASMR · 夜息</title>
-<link rel="stylesheet" href="theme.css?v=13">
+<link rel="stylesheet" href="theme.css?v=328fbdb591b4">
 <style>
 
 /* =========================================================
@@ -482,11 +482,11 @@
 
 <div class="tabbar"></div>
 
-<script src="auth_ui.js"></script>
-<script src="pay_ui.js?v=5"></script>
-<script src="yexi_shell.js"></script>
-<script src="yexi_catalog.js"></script>
-<script src="feedback_ui.js"></script>
+<script src="auth_ui.js?v=9dc0a4c36a6d"></script>
+<script src="pay_ui.js?v=b4bcd4fc893a"></script>
+<script src="yexi_shell.js?v=2517923cb20d"></script>
+<script src="yexi_catalog.js?v=e764d8eaddfe"></script>
+<script src="feedback_ui.js?v=9f58a72ac862"></script>
 <script>
 var API = YEXI_API;
 initAuthBar("me.html");
@@ -599,19 +599,12 @@ function writeLocalJson(key, val) {
   } catch (e) {}
 }
 
-function formatPanShort(pan) {
-  var p = parseFloat(pan) || 0;
-  var pct = Math.round(Math.abs(p) * 100);
-  if (pct < 5) return "正中";
-  return (p < 0 ? "左" : "右") + pct + "%";
-}
-
 function formatParamPills(items) {
   var html = "";
   for (var i = 0; i < (items || []).length; i++) {
     var it = items[i];
     var m = ySoundMeta(it.path);
-    var txt = m.name + " " + Math.round((it.weight || 0) * 100) + "% · " + formatPanShort(it.pan);
+    var txt = m.name + " " + Math.round((it.weight || 0) * 100) + "% · " + yFormatPanShort(it.pan);
     if (it.mode === "intermittent") {
       txt += " · 偶发";
     }
@@ -645,8 +638,13 @@ function playRecipe(playKey, opts) {
   if (msgEl) msgEl.textContent = "正在准备声音…";
 
   var body = { title: opts.title || "夜息", seconds: 60 };
-  if (opts.usePostId) {
+  if (opts.usePostId && opts.postId) {
     body.post_id = opts.postId;
+  } else if (opts.recipeId) {
+    body.recipe_id = opts.recipeId;
+  } else if (Array.isArray(opts.segments) && opts.segments.length > 0) {
+    body.segments = opts.segments;
+    body.items = opts.items || [];
   } else {
     body.items = opts.items || [];
   }
@@ -1050,9 +1048,18 @@ function renderMineTab(container) {
   for (var pi = 0; pi < myPosts.length; pi++) {
     (function(p) {
       var pKey = "post_" + p.id;
+      var pSegCnt = p.segment_count || (Array.isArray(p.segments) ? p.segments.length : 0);
       document.getElementById("play_" + pKey).onclick = function() {
         var lead = ySoundMeta(p.lead_path || (p.items && p.items[0] ? p.items[0].path : ""));
-        playRecipe(pKey, { title: p.title, items: p.items, img: lead.img, accent: lead.accent });
+        playRecipe(pKey, {
+          title: p.title,
+          postId: p.id,
+          usePostId: pSegCnt > 0,
+          items: p.items,
+          segments: p.segments,
+          img: lead.img,
+          accent: lead.accent
+        });
       };
       document.getElementById("diy_" + pKey).onclick = function() {
         openInDiy(p, false);
@@ -1094,9 +1101,11 @@ function renderMineTab(container) {
     (function(c) {
       var dKey = "draft_" + c.id;
       var cTracks = c.tracks || c.items || [];
+      var cSegs = Array.isArray(c.segments) ? c.segments : [];
       var cLead = ySoundMeta(cTracks.length ? cTracks[0].path : "");
       document.getElementById("play_" + dKey).onclick = function() {
-        playRecipe(dKey, { title: c.title, items: cTracks, img: cLead.img, accent: cLead.accent });
+        var useRecipeId = (hubData && hubData.logged_in && c.id && String(c.id).indexOf("local_") !== 0) ? c.id : "";
+        playRecipe(dKey, { title: c.title, recipeId: useRecipeId, items: cTracks, segments: cSegs, img: cLead.img, accent: cLead.accent });
       };
       document.getElementById("diy_" + dKey).onclick = function() {
         openInDiy(c, false);
@@ -1202,11 +1211,13 @@ function renderBorrowedTab(container) {
       var key = "star_" + r.id;
 
       document.getElementById("play_" + key).onclick = function() {
+        var rSegCnt = r.segment_count || (Array.isArray(r.segments) ? r.segments.length : 0);
         playRecipe(key, {
           title: r.title,
           postId: r.id,
-          usePostId: !isBuiltin && r.items_locked,
+          usePostId: !isBuiltin && (r.items_locked || rSegCnt > 0),
           items: r.items,
+          segments: r.segments,
           img: lead.img,
           accent: lead.accent
         });

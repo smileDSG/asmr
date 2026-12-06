@@ -12,8 +12,10 @@ import os
 import threading
 import time
 
+import storage_paths
+
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DATA_DIR = os.path.join(BASE, "data")
+DATA_DIR = storage_paths.DATA_DIR
 STORE = os.path.join(DATA_DIR, "lineage_edits.json")
 FREE_EDITS = 3
 MAX_AGE = 30 * 24 * 3600

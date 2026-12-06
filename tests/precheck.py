@@ -76,7 +76,57 @@ def check_frontend_static():
             if not os.path.isfile(target):
                 raise AssertionError(f"{fn} references missing local file: {raw_ref}")
             checked_refs += 1
-    print(f"  -> PASS: {len(js_files)} JS files, {len(html_files)} HTML files ({checked_refs} local refs)")
+
+    import build_assets
+    if build_assets.rewrite_or_check(check_only=True) != 0:
+        raise AssertionError("HTML JS/CSS asset hashes are stale; run: python backend/build_assets.py")
+
+    lock_path = os.path.join(BASE, "requirements.lock")
+    if not os.path.isfile(lock_path):
+        raise AssertionError("Missing requirements.lock")
+    with open(lock_path, "r", encoding="utf-8") as lf:
+        lock_txt = lf.read()
+    if "--hash=sha256:" not in lock_txt:
+        raise AssertionError("requirements.lock must contain --hash=sha256: pins")
+
+    if node:
+        js_test = r"""
+const fs = require('fs');
+const vm = require('vm');
+const catCode = fs.readFileSync('product_site/yexi_catalog.js', 'utf8');
+const ctx = {};
+vm.runInNewContext(catCode, ctx);
+const cases = [
+  [0, '正中'], [-0, '正中'], [0.04, '正中'], [-0.04, '正中'],
+  [0.05, '右5%'], [-0.05, '左5%'], [-0.5, '左50%'], [1, '右100%'], [-1, '左100%'],
+  [null, '正中'], ['abc', '正中']
+];
+for (const [inp, exp] of cases) {
+  const got = ctx.yFormatPanShort(inp);
+  if (got !== exp) throw new Error(`yFormatPanShort(${inp})=${got}, expected ${exp}`);
+}
+for (const p of ['product_site/me.html', 'product_site/community.html']) {
+  const html = fs.readFileSync(p, 'utf8');
+  if (/function\s+formatPanShort\s*\(/.test(html)) {
+    throw new Error(`Duplicate formatPanShort remains in ${p}`);
+  }
+}
+const tlCode = fs.readFileSync('product_site/yexi_timeline.js', 'utf8');
+const tlCtx = { localStorage: { getItem: ()=>null, setItem: ()=>{}, removeItem: ()=>{} } };
+tlCtx.window = tlCtx;
+tlCtx.global = tlCtx;
+vm.runInNewContext(tlCode, tlCtx);
+const tl = new tlCtx.YexiTimeline({});
+tl.addSegment(null, -1);
+tl.addSegment(null, 0);
+if (tl.segments.length !== 2 || tl.segments[0].name !== '第 1 段' || tl.segments[1].name !== '第 2 段') {
+  throw new Error('Unexpected segment names: ' + JSON.stringify(tl.segments.map(s => s.name)));
+}
+"""
+        res = subprocess.run([node, "-e", js_test], cwd=BASE, capture_output=True, text=True)
+        if res.returncode != 0:
+            raise AssertionError(f"Frontend unit gate failed: {res.stderr or res.stdout}")
+    print(f"  -> PASS: {len(js_files)} JS files, {len(html_files)} HTML files ({checked_refs} local refs), asset hashes, lockfile & JS unit checks")
 
 
 def check_catalog_and_assets():

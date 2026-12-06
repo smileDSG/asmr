@@ -3,6 +3,7 @@
 # 只用标准库 http.server，不装 Flask
 
 import gzip
+import http.cookies
 import json
 import hashlib
 import hmac
@@ -12,6 +13,7 @@ import random
 import re
 import secrets
 import shutil
+import subprocess
 import threading
 import time
 import traceback
@@ -23,6 +25,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "bac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import alerts
+import storage_paths
 import understanding_brain
 import sound_catalog
 import 素材执行层 as executor
@@ -39,9 +42,28 @@ import nowpay
 # 部署平台通过 PORT 环境变量注入端口，本机开发默认 8000
 PORT = int(os.environ.get("PORT", "8000"))
 BASE = os.path.dirname(os.path.abspath(__file__))
-OUT_DIR = os.path.join(BASE, "agent_output")
+OUT_DIR = storage_paths.CACHE_DIR
 SITE_DIR = os.path.join(BASE, "product_site")
 SERVER_STARTED_AT = time.time()
+
+
+def _resolve_commit_sha():
+    env_sha = storage_paths._read_env_value("YEXI_COMMIT_SHA")
+    if env_sha:
+        return env_sha[:40]
+    try:
+        out = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"],
+            cwd=BASE,
+            stderr=subprocess.DEVNULL,
+            timeout=2,
+        )
+        return out.decode("utf-8", errors="ignore").strip()[:40]
+    except Exception:
+        return ""
+
+
+SERVER_COMMIT_SHA = _resolve_commit_sha()
 
 # 请求体上限：不限制的话，一个超大 Content-Length 就能把内存吃满。
 # 1MB 对本项目所有接口都绰绰有余（社区帖子、反馈、意图 JSON 都很小）。
@@ -113,6 +135,115 @@ def _hotlink_blocked(handler):
     return True
 
 
+_STATIC_DIGEST_LOCK = threading.Lock()
+_STATIC_DIGEST_CACHE = {}  # path -> (mtime_ns, size, digest12)
+_FINGERPRINT_ASSET_RE = re.compile(r"^(.+)\.([0-9a-f]{12})\.(js|css)$", re.I)
+
+_ACTIVE_STREAMS_LOCK = threading.Lock()
+_ACTIVE_STREAMS = {}  # abspath -> refcount
+
+_PERF_LOCK = threading.Lock()
+_PERF_STATS = {
+    "api": {"count": 0, "total_ms": 0.0, "max_ms": 0.0, "samples": []},
+    "audio_render": {"count": 0, "total_ms": 0.0, "max_ms": 0.0, "samples": []},
+    "audio_stream": {"count": 0, "total_ms": 0.0, "max_ms": 0.0, "samples": []},
+}
+
+
+def _record_perf(bucket, elapsed_ms):
+    with _PERF_LOCK:
+        b = _PERF_STATS.get(bucket)
+        if not b:
+            return
+        b["count"] += 1
+        b["total_ms"] += elapsed_ms
+        if elapsed_ms > b["max_ms"]:
+            b["max_ms"] = elapsed_ms
+        samples = b["samples"]
+        samples.append(round(elapsed_ms, 2))
+        if len(samples) > 100:
+            del samples[:-100]
+
+
+def _get_perf_stats():
+    with _PERF_LOCK:
+        out = {}
+        for k, b in _PERF_STATS.items():
+            cnt = b["count"]
+            samples = sorted(b["samples"])
+            p95 = samples[int(0.95 * (len(samples) - 1))] if samples else 0.0
+            out[k] = {
+                "count": cnt,
+                "avg_ms": round(b["total_ms"] / cnt, 2) if cnt else 0.0,
+                "p95_ms": round(p95, 2),
+                "max_ms": round(b["max_ms"], 2),
+            }
+        return out
+
+
+def _enter_active_stream(fpath):
+    ap = os.path.abspath(fpath)
+    with _ACTIVE_STREAMS_LOCK:
+        _ACTIVE_STREAMS[ap] = _ACTIVE_STREAMS.get(ap, 0) + 1
+
+
+def _leave_active_stream(fpath):
+    ap = os.path.abspath(fpath)
+    with _ACTIVE_STREAMS_LOCK:
+        cur = _ACTIVE_STREAMS.get(ap, 0)
+        if cur <= 1:
+            _ACTIVE_STREAMS.pop(ap, None)
+        else:
+            _ACTIVE_STREAMS[ap] = cur - 1
+
+
+def _is_active_stream(fpath):
+    ap = os.path.abspath(fpath)
+    with _ACTIVE_STREAMS_LOCK:
+        return _ACTIVE_STREAMS.get(ap, 0) > 0
+
+
+def _static_file_digest(full, st=None):
+    if st is None:
+        st = os.stat(full)
+    key = os.path.abspath(full)
+    with _STATIC_DIGEST_LOCK:
+        cached = _STATIC_DIGEST_CACHE.get(key)
+        if cached and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
+            return cached[2]
+    h = hashlib.sha256()
+    with open(full, "rb") as f:
+        while True:
+            chunk = f.read(256 * 1024)
+            if not chunk:
+                break
+            h.update(chunk)
+    digest = h.hexdigest()[:12]
+    with _STATIC_DIGEST_LOCK:
+        _STATIC_DIGEST_CACHE[key] = (st.st_mtime_ns, st.st_size, digest)
+    return digest
+
+
+def _resolve_fingerprinted_asset(full, rel):
+    """支持 <name>.<12hex>.(js|css) 过渡访问：优先 dist_assets，回退同名源文件。"""
+    if os.path.isfile(full):
+        return full, ""
+    norm_rel = rel.replace("\\", "/")
+    if "/" in norm_rel:
+        return full, ""
+    m = _FINGERPRINT_ASSET_RE.match(norm_rel)
+    if not m:
+        return full, ""
+    stem, req_hash, ext = m.group(1), m.group(2).lower(), m.group(3).lower()
+    dist_cand = os.path.normpath(os.path.join(SITE_DIR, "dist_assets", norm_rel))
+    if dist_cand.startswith(os.path.abspath(SITE_DIR) + os.sep) and os.path.isfile(dist_cand):
+        return dist_cand, req_hash
+    orig_cand = os.path.normpath(os.path.join(SITE_DIR, f"{stem}.{ext}"))
+    if orig_cand.startswith(os.path.abspath(SITE_DIR) + os.sep) and os.path.isfile(orig_cand):
+        return orig_cand, req_hash
+    return full, ""
+
+
 def serve_static(handler, path):
     # 只服务 product_site 里的文件；API 路径不在这里处理。
     # 拆出查询串（?v=12 这类版本号），缓存策略要看它。
@@ -131,6 +262,7 @@ def serve_static(handler, path):
         icon_fallback = os.path.join(SITE_DIR, "pwa-icon-192.png")
         if os.path.isfile(icon_fallback):
             full = icon_fallback
+    full, path_hash = _resolve_fingerprinted_asset(full, rel)
     if not os.path.isfile(full):
         handler.send_json({"error": "not found"}, 404)
         return
@@ -152,8 +284,8 @@ def serve_static(handler, path):
     if want_webp and os.path.isfile(webp_path):
         full = webp_path
 
-    with open(full, "rb") as f:
-        body = f.read()
+    st = os.stat(full)
+    file_size = st.st_size
     ctype = mimetypes.guess_type(full)[0] or "application/octet-stream"
     is_text = (
         ctype.startswith("text/")
@@ -165,43 +297,71 @@ def serve_static(handler, path):
     if is_text and "charset=" not in ctype:
         ctype += "; charset=utf-8"
 
-    # gzip：文本类资源压缩后再发，体积通常能省 60%~75%。
-    # 图片/音频本身已是压缩格式，不再压。客户端不支持就原样发。
-    if is_text and "gzip" in accept_encoding and len(body) > 512:
-        body = gzip.compress(body, compresslevel=6)
-        gzipped = True
-    else:
-        gzipped = False
-
     # 缓存策略：
     # - HTML 会随功能更新，短缓存（5 分钟），改版后最多等 5 分钟生效
-    # - 带 ?v= 版本号的 css/js 内容不会变，长缓存一年，改版靠换版本号
+    # - 带内容指纹（?v=<12hex> 或 <name>.<12hex>.(js|css)）且指纹与当前文件内容一致时才长缓存 immutable；
+    #   若版本号过期/未匹配，降级为短缓存，防止浏览器长期锁定旧脚本
     # - 其他图片/json 一小时
     is_html = clean_path.endswith(".html") or clean_path == "/"
+    is_versioned_code = full.lower().endswith((".js", ".css"))
+    qs_map = urllib.parse.parse_qs(query) if query else {}
+    req_v = (qs_map.get("v", [""])[0] or "").strip().lower()
     if is_html:
         cache = "public, max-age=300"
-    elif query:
-        cache = "public, max-age=31536000, immutable"
+    elif is_versioned_code and (path_hash or req_v):
+        digest12 = _static_file_digest(full, st)
+        if path_hash == digest12 or req_v == digest12:
+            cache = "public, max-age=31536000, immutable"
+        else:
+            cache = "public, max-age=300, must-revalidate"
     else:
         cache = "public, max-age=3600"
 
+    # HEAD 请求只查文件属性，不读正文内容，避免 100MB 下载文件在探活时被读进内存
+    if getattr(handler, "_head_only", False):
+        handler.send_response(200)
+        handler.send_header("Content-Type", ctype)
+        handler.send_header("Content-Length", str(file_size))
+        handler.send_header("Cache-Control", cache)
+        handler.send_header("Vary", "Accept, Accept-Encoding")
+        handler.end_headers()
+        return
+
+    # gzip：小中体积文本类资源压缩后再发，体积通常能省 60%~75%。
+    # 图片/音频/APK 直接分块流式传输，不占大块内存。
+    if is_text and "gzip" in accept_encoding and 512 < file_size <= 4 * 1024 * 1024:
+        with open(full, "rb") as f:
+            raw_body = f.read()
+        gz_body = gzip.compress(raw_body, compresslevel=6)
+        handler.send_response(200)
+        handler.send_header("Content-Type", ctype)
+        handler.send_header("Content-Length", str(len(gz_body)))
+        handler.send_header("Cache-Control", cache)
+        handler.send_header("Vary", "Accept, Accept-Encoding")
+        handler.send_header("Content-Encoding", "gzip")
+        handler.end_headers()
+        try:
+            handler.wfile.write(gz_body)
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+        return
+
     handler.send_response(200)
     handler.send_header("Content-Type", ctype)
-    handler.send_header("Content-Length", str(len(body)))
+    handler.send_header("Content-Length", str(file_size))
     handler.send_header("Cache-Control", cache)
-    # Vary 两个头都发：gzip 版/原始版、WebP 版/JPG 版不能缓存串味
     handler.send_header("Vary", "Accept, Accept-Encoding")
-    if gzipped:
-        handler.send_header("Content-Encoding", "gzip")
     handler.end_headers()
-    if getattr(handler, "_head_only", False):
-        # HEAD 请求：头已经发完（Content-Length 也给了），内容一个字都不写
-        return
-    handler.wfile.write(body)
+    with open(full, "rb") as src:
+        try:
+            shutil.copyfileobj(src, handler.wfile, 256 * 1024)
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
 
 
-def _stream_audio_file(handler, fpath, ctype):
+def _stream_audio_file(handler, fpath, ctype, restricted=False):
     """流式发送音频文件并支持 Range 分片（限制开放式 Range 单次最大 512KB，避免弱网/代理长连接超时）。"""
+    t0 = time.monotonic()
     total = os.path.getsize(fpath)
     if total <= 0:
         handler.send_json({"error": "音频不存在"}, 404)
@@ -246,24 +406,37 @@ def _stream_audio_file(handler, fpath, ctype):
     handler.send_header("Content-Type", ctype)
     handler.send_cors_headers()
     handler.send_header("Accept-Ranges", "bytes")
-    handler.send_header("Cache-Control", "public, max-age=86400")
+    if restricted:
+        handler.send_header("Cache-Control", "private, no-store")
+        handler.send_header("Pragma", "no-cache")
+        handler.send_header("Vary", "Authorization, Cookie")
+    else:
+        handler.send_header("Cache-Control", "public, max-age=86400")
     if is_partial:
         handler.send_header("Content-Range", f"bytes {start}-{end}/{total}")
     handler.send_header("Content-Length", str(length))
     handler.end_headers()
 
-    with open(fpath, "rb") as f:
-        f.seek(start)
-        remain = length
-        while remain > 0:
-            chunk = f.read(min(CHUNK, remain))
-            if not chunk:
-                break
-            try:
-                handler.wfile.write(chunk)
-            except (BrokenPipeError, ConnectionResetError, OSError):
-                break
-            remain -= len(chunk)
+    if getattr(handler, "_head_only", False):
+        return
+
+    _enter_active_stream(fpath)
+    try:
+        with open(fpath, "rb") as f:
+            f.seek(start)
+            remain = length
+            while remain > 0:
+                chunk = f.read(min(CHUNK, remain))
+                if not chunk:
+                    break
+                try:
+                    handler.wfile.write(chunk)
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    break
+                remain -= len(chunk)
+    finally:
+        _leave_active_stream(fpath)
+        _record_perf("audio_stream", (time.monotonic() - t0) * 1000.0)
 
 
 def _read_body_text(handler):
@@ -298,17 +471,30 @@ def send_text(handler, text, code=200):
     handler.wfile.write(body)
 
 
-def current_user(handler):
-    # 从 Authorization: Bearer <token> 识别登录用户，未登录返回 None（游客）
-    auth = handler.headers.get("Authorization", "")
-    if not auth.startswith("Bearer "):
-        return None
-    return auth_db.user_from_token(auth[7:].strip())
-
-
 def get_token(handler):
     auth = handler.headers.get("Authorization", "")
-    return auth[7:].strip() if auth.startswith("Bearer ") else ""
+    if auth.startswith("Bearer "):
+        tok = auth[7:].strip()
+        if tok:
+            return tok
+    cookie_hdr = handler.headers.get("Cookie", "")
+    if cookie_hdr:
+        try:
+            c = http.cookies.SimpleCookie()
+            c.load(cookie_hdr)
+            if "yexi_token" in c:
+                return (c["yexi_token"].value or "").strip()
+        except Exception:
+            pass
+    return ""
+
+
+def current_user(handler):
+    # 从 Authorization: Bearer <token> 或 HttpOnly Cookie 识别登录用户，未登录返回 None（游客）
+    tok = get_token(handler)
+    if not tok:
+        return None
+    return auth_db.user_from_token(tok)
 
 
 # 游客模式边界：这类操作会写公共内容或用到身份，游客一律拦下。
@@ -547,10 +733,10 @@ def _normalize_track_spec(raw):
     return {"rel": "", "weight": 0.0, "pan": 0.0, "mode": "loop", "density": 0.4}
 
 
-def _load_stereo_resampled(path, sr):
+def _load_stereo_resampled(path, sr, max_seconds=None):
     import numpy as np
 
-    data, file_sr = executor.read_audio(path)
+    data, file_sr = executor.read_audio(path, max_seconds=max_seconds)
     if data.shape[1] == 1:
         data = np.repeat(data, 2, axis=1)
     elif data.shape[1] > 2:
@@ -597,7 +783,8 @@ def _render_intermittent_track(path, frames, sr, density):
     # 在总时长内生成确定性的自然偶发事件窗口（2.0s 淡入 + 2.5s 淡出，零音色篡改）
     import numpy as np
 
-    data = _load_stereo_resampled(path, sr)
+    need_sec = max(float(frames) / float(sr) + 15.0, 90.0)
+    data = _load_stereo_resampled(path, sr, max_seconds=need_sec)
     out = np.zeros((frames, 2), dtype="float32")
     if len(data) == 0 or frames <= 0:
         return out
@@ -667,12 +854,13 @@ def _render_intermittent_track(path, frames, sr, density):
     return out * cal_gain
 
 
-def render(items, seconds):
+def render_core(items, seconds, apply_fades=True):
     # 按配比、恒定响度对齐与声像拼一段成品，零音质处理
     import numpy as np
 
+    t0 = time.monotonic()
     sr = 44100
-    frames = int(sr * seconds)
+    frames = max(1, int(round(sr * float(seconds))))
     mix = np.zeros((frames, 2), dtype="float32")
     for raw in items:
         spec = _normalize_track_spec(raw)
@@ -712,11 +900,181 @@ def render(items, seconds):
     peak = float(np.max(np.abs(mix))) if len(mix) > 0 else 0.0
     if peak > 0.95:
         mix = mix * (0.95 / peak)
-    fi = min(int(sr * 0.5), frames // 2)
-    if fi > 0:
-        mix[:fi] *= np.linspace(0, 1, fi, dtype="float32")[:, None]
-        mix[-fi:] *= np.linspace(1, 0, fi, dtype="float32")[:, None]
+    if apply_fades:
+        fi = min(int(sr * 0.5), frames // 2)
+        if fi > 0:
+            mix[:fi] *= np.linspace(0, 1, fi, dtype="float32")[:, None]
+            mix[-fi:] *= np.linspace(1, 0, fi, dtype="float32")[:, None]
+    _record_perf("audio_render", (time.monotonic() - t0) * 1000.0)
     return mix, sr
+
+
+def render(items, seconds):
+    return render_core(items, seconds, apply_fades=True)
+
+
+def _normalize_timeline_segments(raw_segments):
+    """把已保存的 segments 规范化为带白名单 rel 路径、时长秒数与转场设置的时间线列表。"""
+    norm = []
+    for seg in (raw_segments or [])[:8]:
+        if not isinstance(seg, dict):
+            continue
+        raw_trs = seg.get("tracks")
+        if raw_trs is None:
+            raw_trs = seg.get("items", [])
+        mapped = map_client_tracks(raw_trs)
+        if not mapped:
+            continue
+        try:
+            mins = max(1, min(30, int(round(float(seg.get("minutes", 3))))))
+        except (TypeError, ValueError):
+            mins = 3
+        trans = str(seg.get("transition") or "crossfade").strip()
+        if trans not in ("crossfade", "dip", "cut"):
+            trans = "crossfade"
+        try:
+            fade_sec = round(max(0.5, min(12.0, float(seg.get("fadeSec", 4)))), 1)
+        except (TypeError, ValueError):
+            fade_sec = 4.0
+        norm.append(
+            {
+                "name": str(seg.get("name") or "夜息段落").strip()[:24] or "夜息段落",
+                "minutes": mins,
+                "duration_sec": float(mins * 60),
+                "transition": trans,
+                "fade_sec": fade_sec,
+                "tracks": mapped,
+            }
+        )
+    return norm
+
+
+def _tracks_contain_premium(tracks):
+    for t in tracks or []:
+        rel = t.get("rel") if isinstance(t, dict) else ""
+        if not rel and isinstance(t, dict):
+            rel = find_relpath(t.get("path", ""))
+        if not rel or sound_catalog.tier_of(rel) != "free":
+            return True
+    return False
+
+
+def _segments_contain_premium(segments):
+    for seg in segments or []:
+        if _tracks_contain_premium(seg.get("tracks") or []):
+            return True
+    return False
+
+
+def render_timeline_excerpt(raw_segments, start_sec=0.0, seconds=20, sr=44100):
+    """按拼接作品的真实时间线与转场设置渲染指定区间 [start_sec, start_sec + seconds)。"""
+    import numpy as np
+
+    t0 = time.monotonic()
+    segs = _normalize_timeline_segments(raw_segments)
+    out_frames = max(1, int(round(sr * max(1.0, float(seconds)))))
+    if not segs:
+        return np.zeros((out_frames, 2), dtype="float32"), sr
+
+    if len(segs) == 1:
+        return render_core(segs[0]["tracks"], seconds, apply_fades=True)
+
+    total_sec = sum(s["duration_sec"] for s in segs)
+    if total_sec <= 0:
+        return np.zeros((out_frames, 2), dtype="float32"), sr
+
+    win_start = float(start_sec) % total_sec
+    win_dur = max(1.0, float(seconds))
+    win_end = win_start + win_dur
+
+    # 展开循环时间线到覆盖 [win_start, win_end] 以及邻近转场边界
+    max_half_fade = 6.5
+    spans = []
+    cycle = 0
+    cursor = 0.0
+    while cursor < win_end + max_half_fade and cycle < 20:
+        for idx, seg in enumerate(segs):
+            dur = seg["duration_sec"]
+            s0 = cursor
+            s1 = cursor + dur
+            spans.append((s0, s1, seg, idx))
+            cursor = s1
+            if cursor >= win_end + max_half_fade:
+                break
+        cycle += 1
+
+    # 对相邻 span 计算交界半宽（由后一段的 transition/fade_sec 决定）
+    boundaries = []
+    for k in range(len(spans) - 1):
+        prev_s0, prev_s1, prev_seg, _ = spans[k]
+        next_s0, next_s1, next_seg, _ = spans[k + 1]
+        trans = next_seg["transition"]
+        raw_fade = 0.15 if trans == "cut" else next_seg["fade_sec"]
+        fade_sec = min(raw_fade, prev_seg["duration_sec"] * 0.45, next_seg["duration_sec"] * 0.45)
+        boundaries.append((prev_s1, trans, max(0.05, fade_sec)))
+
+    out = np.zeros((out_frames, 2), dtype="float32")
+    for k, (s0, s1, seg, _) in enumerate(spans):
+        in_half = boundaries[k - 1][2] * 0.5 if k > 0 else 0.0
+        out_half = boundaries[k][2] * 0.5 if k < len(boundaries) else 0.0
+        eff_start = s0 - in_half
+        eff_end = s1 + out_half
+        ov_start = max(win_start, eff_start)
+        ov_end = min(win_end, eff_end)
+        if ov_end <= ov_start + 1e-4:
+            continue
+
+        slice_dur = ov_end - ov_start
+        seg_audio, _ = render_core(seg["tracks"], slice_dur, apply_fades=False)
+        n = len(seg_audio)
+        dst0 = max(0, int(round((ov_start - win_start) * sr)))
+        n = min(n, out_frames - dst0)
+        if n <= 0:
+            continue
+        seg_audio = seg_audio[:n].copy()
+
+        # 入场包络（受前一个边界影响）
+        if k > 0:
+            b_t, b_trans, b_fade = boundaries[k - 1]
+            fade_s = b_t - b_fade * 0.5
+            fade_e = b_t + b_fade * 0.5
+            if ov_start < fade_e and ov_end > fade_s:
+                t_grid = ov_start + np.arange(n, dtype="float32") / float(sr)
+                if b_trans == "dip":
+                    # dip：前半段旧声淡出，后半段新声从 b_t 开始淡入
+                    u = np.clip((t_grid - b_t) / max(0.05, b_fade * 0.5), 0.0, 1.0)
+                    env = np.sin(u * (np.pi * 0.5))
+                else:
+                    u = np.clip((t_grid - fade_s) / max(0.05, b_fade), 0.0, 1.0)
+                    env = np.sin(u * (np.pi * 0.5))
+                seg_audio *= env[:, None]
+
+        # 出场包络（受后一个边界影响）
+        if k < len(boundaries):
+            b_t, b_trans, b_fade = boundaries[k]
+            fade_s = b_t - b_fade * 0.5
+            fade_e = b_t + b_fade * 0.5
+            if ov_start < fade_e and ov_end > fade_s:
+                t_grid = ov_start + np.arange(n, dtype="float32") / float(sr)
+                if b_trans == "dip":
+                    u = np.clip((t_grid - fade_s) / max(0.05, b_fade * 0.5), 0.0, 1.0)
+                    env = np.cos(u * (np.pi * 0.5))
+                else:
+                    u = np.clip((t_grid - fade_s) / max(0.05, b_fade), 0.0, 1.0)
+                    env = np.cos(u * (np.pi * 0.5))
+                seg_audio *= env[:, None]
+
+        out[dst0 : dst0 + n] += seg_audio
+
+    peak = float(np.max(np.abs(out))) if len(out) > 0 else 0.0
+    if peak > 0.95:
+        out = out * (0.95 / peak)
+    fi = min(int(sr * 0.25), out_frames // 4)
+    if fi > 0:
+        out[:fi] *= np.linspace(0, 1, fi, dtype="float32")[:, None]
+        out[-fi:] *= np.linspace(1, 0, fi, dtype="float32")[:, None]
+    _record_perf("audio_render", (time.monotonic() - t0) * 1000.0)
+    return out, sr
 
 
 def find_relpath(name):
@@ -741,14 +1099,118 @@ def find_relpath(name):
 
 # ---- 稳定播放：按配方内容落盘，URL 不随别的试听改变，供跨页面/场景卡使用 ----
 PLAY_DIR = os.path.join(OUT_DIR, "play")
+PUBLISHED_AUDIO_DIR = os.path.join(OUT_DIR, "published")
 PLAY_SECONDS = 60  # 场景卡/播放页用 60 秒循环基底，前端 loop 播放
-_PLAY_LOCK = threading.Lock()
+PLAY_CACHE_MAX_FILES = 200
+PLAY_CACHE_MAX_BYTES = 250 * 1024 * 1024
+PLAY_CACHE_MAX_AGE = 7 * 86400
 
 # ---- 网页轻量循环缓存：大素材自动裁剪到 60s 轻量 MP3 供 DIY 公网秒开，不碰原母带 ----
 WEB_ASSET_DIR = os.path.join(OUT_DIR, "web_assets")
 WEB_ASSET_THRESHOLD = 1400 * 1024
 WEB_ASSET_SECONDS = 60
-_WEB_ASSET_LOCK = threading.Lock()
+WEB_ASSET_CACHE_MAX_FILES = 80
+WEB_ASSET_CACHE_MAX_BYTES = 120 * 1024 * 1024
+WEB_ASSET_CACHE_MAX_AGE = 30 * 86400
+
+# 并发控制：重音频解码/混音/编码使用按 key 的 single-flight 锁 + 有界并发槽，避免阻塞普通接口
+_KEY_LOCKS_GUARD = threading.Lock()
+_PLAY_KEY_LOCKS = {}
+_WEB_ASSET_KEY_LOCKS = {}
+AUDIO_WORK_SEMAPHORE = threading.BoundedSemaphore(max(2, min(4, os.cpu_count() or 2)))
+
+
+def _get_key_lock(lock_map, key):
+    with _KEY_LOCKS_GUARD:
+        lk = lock_map.get(key)
+        if lk is None:
+            lk = threading.Lock()
+            lock_map[key] = lk
+            if len(lock_map) > 512:
+                # 清理空闲锁，防止长期运行字典膨胀
+                for old_k in list(lock_map.keys())[:128]:
+                    if not lock_map[old_k].locked():
+                        lock_map.pop(old_k, None)
+        return lk
+
+
+def _prune_dir_cache(directory, max_files=200, max_bytes=250 * 1024 * 1024, max_age_sec=7 * 86400):
+    """统一目录缓存清理：跳过正在传输的文件，先删孤儿临时文件与过期文件，再按 LRU(mtime) 控容量。"""
+    if not os.path.isdir(directory):
+        return {"removed": 0, "kept": 0, "bytes": 0}
+    now = time.time()
+    removed = 0
+    entries = []
+    total_size = 0
+    try:
+        for fn in os.listdir(directory):
+            fp = os.path.join(directory, fn)
+            if not os.path.isfile(fp):
+                continue
+            try:
+                st = os.stat(fp)
+            except OSError:
+                continue
+            if fn.startswith(".") or fn.endswith(".tmp"):
+                if now - st.st_mtime > 600:
+                    try:
+                        os.remove(fp)
+                        removed += 1
+                    except OSError:
+                        pass
+                continue
+            if not fn.lower().endswith((".mp3", ".wav")):
+                continue
+            if max_age_sec > 0 and (now - st.st_mtime) > max_age_sec and not _is_active_stream(fp):
+                try:
+                    os.remove(fp)
+                    removed += 1
+                    continue
+                except OSError:
+                    pass
+            entries.append((st.st_mtime, st.st_size, fp))
+            total_size += st.st_size
+
+        if len(entries) > max_files or total_size > max_bytes:
+            entries.sort(key=lambda x: x[0])
+            count = len(entries)
+            for _, sz, fp in entries:
+                if count <= max_files and total_size <= max_bytes:
+                    break
+                if _is_active_stream(fp):
+                    continue
+                try:
+                    os.remove(fp)
+                    count -= 1
+                    total_size -= sz
+                    removed += 1
+                except OSError:
+                    pass
+    except OSError:
+        pass
+    return {"removed": removed, "kept": max(0, len(entries) - removed), "bytes": total_size}
+
+
+def _prune_play_cache(max_files=PLAY_CACHE_MAX_FILES, max_bytes=PLAY_CACHE_MAX_BYTES, max_age_sec=PLAY_CACHE_MAX_AGE):
+    return _prune_dir_cache(PLAY_DIR, max_files=max_files, max_bytes=max_bytes, max_age_sec=max_age_sec)
+
+
+def _prune_web_asset_cache(max_files=WEB_ASSET_CACHE_MAX_FILES, max_bytes=WEB_ASSET_CACHE_MAX_BYTES, max_age_sec=WEB_ASSET_CACHE_MAX_AGE):
+    return _prune_dir_cache(WEB_ASSET_DIR, max_files=max_files, max_bytes=max_bytes, max_age_sec=max_age_sec)
+
+
+def _touch_cache_file(fpath):
+    try:
+        os.utime(fpath, None)
+    except OSError:
+        pass
+
+
+def _web_asset_cache_path(rel, st):
+    digest = hashlib.md5(
+        f"w1|{rel}|{int(st.st_mtime)}|{st.st_size}".encode("utf-8")
+    ).hexdigest()[:16]
+    return os.path.join(WEB_ASSET_DIR, digest + ".mp3")
 
 
 def _get_web_asset_path(rel, orig_path):
@@ -758,30 +1220,33 @@ def _get_web_asset_path(rel, orig_path):
         return orig_path
     if st.st_size <= WEB_ASSET_THRESHOLD:
         return orig_path
-    digest = hashlib.md5(
-        f"w1|{rel}|{int(st.st_mtime)}|{st.st_size}".encode("utf-8")
-    ).hexdigest()[:16]
-    cached = os.path.join(WEB_ASSET_DIR, digest + ".mp3")
+    cached = _web_asset_cache_path(rel, st)
     if os.path.isfile(cached) and os.path.getsize(cached) > 0:
+        _touch_cache_file(cached)
         return cached
-    with _WEB_ASSET_LOCK:
+    key_lock = _get_key_lock(_WEB_ASSET_KEY_LOCKS, cached)
+    with key_lock:
         if os.path.isfile(cached) and os.path.getsize(cached) > 0:
+            _touch_cache_file(cached)
             return cached
         os.makedirs(WEB_ASSET_DIR, exist_ok=True)
-        tmp = os.path.join(WEB_ASSET_DIR, f".{digest}.{secrets.token_hex(4)}.tmp")
+        tmp = os.path.join(WEB_ASSET_DIR, f".{os.path.basename(cached)}.{secrets.token_hex(4)}.tmp")
         try:
-            import numpy as np
+            with AUDIO_WORK_SEMAPHORE:
+                import numpy as np
 
-            data, sr = executor.read_audio(orig_path)
-            max_frames = int(sr * WEB_ASSET_SECONDS)
-            seg = data[:max_frames].copy() if len(data) > max_frames else data.copy()
-            fi = min(int(sr * 0.15), len(seg) // 4)
-            if fi > 0:
-                seg[:fi] *= np.linspace(0.0, 1.0, fi, dtype="float32")[:, None]
-                seg[-fi:] *= np.linspace(1.0, 0.0, fi, dtype="float32")[:, None]
-            fmt = executor.write_mp3(tmp, seg, sr)
+                # 只解码前 60 秒，避免冷缓存时把 10 分钟完整母带读进内存
+                data, sr = executor.read_audio(orig_path, max_seconds=WEB_ASSET_SECONDS)
+                max_frames = int(sr * WEB_ASSET_SECONDS)
+                seg = data[:max_frames].copy() if len(data) > max_frames else data.copy()
+                fi = min(int(sr * 0.15), len(seg) // 4)
+                if fi > 0:
+                    seg[:fi] *= np.linspace(0.0, 1.0, fi, dtype="float32")[:, None]
+                    seg[-fi:] *= np.linspace(1.0, 0.0, fi, dtype="float32")[:, None]
+                fmt = executor.write_mp3(tmp, seg, sr)
             if fmt == "mp3" and os.path.isfile(tmp) and os.path.getsize(tmp) < int(st.st_size * 0.85):
                 os.replace(tmp, cached)
+                _prune_web_asset_cache()
                 return cached
         except Exception:
             pass
@@ -793,49 +1258,17 @@ def _get_web_asset_path(rel, orig_path):
     return orig_path
 
 
-def _find_cached_play(digest):
+def _find_cached_play(stem):
     for ext in (".mp3", ".wav"):
-        cand_name = digest + ext
+        cand_name = stem + ext
         cand_path = os.path.join(PLAY_DIR, cand_name)
         if os.path.isfile(cand_path) and os.path.getsize(cand_path) > 0:
+            _touch_cache_file(cand_path)
             return cand_name, cand_path
     return None
 
 
-def _prune_play_cache(max_files=200, max_bytes=300 * 1024 * 1024):
-    """按最久未改时间清理 PLAY_DIR 中的旧缓存音频，防止云盘被撑满。"""
-    try:
-        entries = []
-        total_size = 0
-        for fn in os.listdir(PLAY_DIR):
-            if fn.startswith(".") or not fn.lower().endswith((".mp3", ".wav")):
-                continue
-            fp = os.path.join(PLAY_DIR, fn)
-            if not os.path.isfile(fp):
-                continue
-            st = os.stat(fp)
-            entries.append((st.st_mtime, st.st_size, fp))
-            total_size += st.st_size
-        if len(entries) <= max_files and total_size <= max_bytes:
-            return
-        entries.sort(key=lambda x: x[0])
-        count = len(entries)
-        for _, sz, fp in entries:
-            if count <= max_files and total_size <= max_bytes:
-                break
-            try:
-                os.remove(fp)
-                count -= 1
-                total_size -= sz
-            except OSError:
-                pass
-    except OSError:
-        pass
-
-
-def play_file(items, seconds=PLAY_SECONDS):
-    # 配方按内容取哈希做文件名：同样的配比复用同一个文件（优先输出 MP3，体积小 90%）
-    os.makedirs(PLAY_DIR, exist_ok=True)
+def _items_cache_key(items, seconds):
     parts = []
     for raw in items:
         spec = _normalize_track_spec(raw)
@@ -852,32 +1285,147 @@ def play_file(items, seconds=PLAY_SECONDS):
                 % (base, spec["weight"], spec["pan"], spec["mode"], spec["density"])
             )
     key = f"v3|{int(seconds)}|" + "|".join(parts)
-    digest = hashlib.md5(key.encode("utf-8")).hexdigest()[:16]
+    return hashlib.md5(key.encode("utf-8")).hexdigest()[:16]
 
-    cached = _find_cached_play(digest)
+
+def play_file(items, seconds=PLAY_SECONDS, prefix="pub_"):
+    # 配方按内容取哈希做文件名：同样的配比复用同一个文件（优先输出 MP3，体积小 90%）
+    os.makedirs(PLAY_DIR, exist_ok=True)
+    digest = _items_cache_key(items, seconds)
+    stem = f"{prefix}{digest}"
+
+    cached = _find_cached_play(stem)
     if cached:
         return cached
 
-    with _PLAY_LOCK:
-        cached = _find_cached_play(digest)
+    key_lock = _get_key_lock(_PLAY_KEY_LOCKS, stem)
+    with key_lock:
+        cached = _find_cached_play(stem)
         if cached:
             return cached
-        mix, sr = render(items, seconds)
-        tmp_path = os.path.join(PLAY_DIR, f".{digest}.{secrets.token_hex(4)}.tmp")
-        try:
-            fmt = executor.write_mp3(tmp_path, mix, sr)
-            name = f"{digest}.{fmt}"
-            path = os.path.join(PLAY_DIR, name)
-            os.replace(tmp_path, path)
-            _prune_play_cache()
-            return name, path
-        except Exception:
-            if os.path.exists(tmp_path):
-                try:
-                    os.remove(tmp_path)
-                except OSError:
-                    pass
-            raise
+        with AUDIO_WORK_SEMAPHORE:
+            mix, sr = render(items, seconds)
+            tmp_path = os.path.join(PLAY_DIR, f".{stem}.{secrets.token_hex(4)}.tmp")
+            try:
+                fmt = executor.write_mp3(tmp_path, mix, sr)
+                name = f"{stem}.{fmt}"
+                path = os.path.join(PLAY_DIR, name)
+                os.replace(tmp_path, path)
+                _prune_play_cache()
+                return name, path
+            except Exception:
+                if os.path.exists(tmp_path):
+                    try:
+                        os.remove(tmp_path)
+                    except OSError:
+                        pass
+                raise
+
+
+def _segments_cache_key(segments, start_sec, seconds):
+    norm = _normalize_timeline_segments(segments)
+    payload = [
+        {
+            "m": s["minutes"],
+            "t": s["transition"],
+            "f": s["fade_sec"],
+            "tr": [
+                [os.path.basename(x["rel"]), round(x["weight"], 3), round(x["pan"], 2), x["mode"], round(x["density"], 2)]
+                for x in s["tracks"]
+            ],
+        }
+        for s in norm
+    ]
+    raw = f"seg1|{round(float(start_sec), 2)}|{int(seconds)}|" + json.dumps(payload, separators=(",", ":"))
+    return hashlib.md5(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def play_segments_file(segments, start_sec=0.0, seconds=PLAY_SECONDS, prefix="pub_"):
+    os.makedirs(PLAY_DIR, exist_ok=True)
+    digest = _segments_cache_key(segments, start_sec, seconds)
+    stem = f"{prefix}{digest}"
+    cached = _find_cached_play(stem)
+    if cached:
+        return cached
+
+    key_lock = _get_key_lock(_PLAY_KEY_LOCKS, stem)
+    with key_lock:
+        cached = _find_cached_play(stem)
+        if cached:
+            return cached
+        with AUDIO_WORK_SEMAPHORE:
+            mix, sr = render_timeline_excerpt(segments, start_sec=start_sec, seconds=seconds)
+            tmp_path = os.path.join(PLAY_DIR, f".{stem}.{secrets.token_hex(4)}.tmp")
+            try:
+                fmt = executor.write_mp3(tmp_path, mix, sr)
+                name = f"{stem}.{fmt}"
+                path = os.path.join(PLAY_DIR, name)
+                os.replace(tmp_path, path)
+                _prune_play_cache()
+                return name, path
+            except Exception:
+                if os.path.exists(tmp_path):
+                    try:
+                        os.remove(tmp_path)
+                    except OSError:
+                        pass
+                raise
+
+
+def extract_excerpt_from_base(items, seconds=20, start_sec=0.0, prefix="pub_"):
+    """先生成或复用 60 秒循环底层，再从中截取对应片段，确保广场试听与循环底层听感一致。"""
+    import numpy as np
+
+    dur = max(1, min(PLAY_SECONDS, int(seconds)))
+    base_name, base_path = play_file(items, PLAY_SECONDS, prefix=prefix)
+    start_s = max(0.0, float(start_sec)) % float(PLAY_SECONDS)
+    if start_s + dur > PLAY_SECONDS:
+        start_s = max(0.0, float(PLAY_SECONDS - dur))
+
+    data, sr = executor.read_audio(base_path, max_seconds=start_s + dur + 0.25)
+    start_f = max(0, min(len(data), int(round(start_s * sr))))
+    want_f = max(1, int(round(dur * sr)))
+    seg = data[start_f : start_f + want_f].copy()
+    if len(seg) < want_f:
+        seg = np.pad(seg, ((0, want_f - len(seg)), (0, 0)), mode="constant")
+    fi = min(int(sr * 0.15), len(seg) // 4)
+    if fi > 0:
+        seg[:fi] *= np.linspace(0.0, 1.0, fi, dtype="float32")[:, None]
+        seg[-fi:] *= np.linspace(1.0, 0.0, fi, dtype="float32")[:, None]
+    return seg, sr
+
+
+def play_excerpt_file(items, seconds=20, start_sec=0.0, prefix="pub_"):
+    os.makedirs(PLAY_DIR, exist_ok=True)
+    digest = hashlib.md5(
+        f"ex1|{round(float(start_sec), 2)}|{int(seconds)}|{_items_cache_key(items, PLAY_SECONDS)}".encode("utf-8")
+    ).hexdigest()[:16]
+    stem = f"{prefix}{digest}"
+    cached = _find_cached_play(stem)
+    if cached:
+        return cached
+    key_lock = _get_key_lock(_PLAY_KEY_LOCKS, stem)
+    with key_lock:
+        cached = _find_cached_play(stem)
+        if cached:
+            return cached
+        with AUDIO_WORK_SEMAPHORE:
+            mix, sr = extract_excerpt_from_base(items, seconds=seconds, start_sec=start_sec, prefix=prefix)
+            tmp_path = os.path.join(PLAY_DIR, f".{stem}.{secrets.token_hex(4)}.tmp")
+            try:
+                fmt = executor.write_mp3(tmp_path, mix, sr)
+                name = f"{stem}.{fmt}"
+                path = os.path.join(PLAY_DIR, name)
+                os.replace(tmp_path, path)
+                _prune_play_cache()
+                return name, path
+            except Exception:
+                if os.path.exists(tmp_path):
+                    try:
+                        os.remove(tmp_path)
+                    except OSError:
+                        pass
+                raise
 
 
 def map_client_items(raw_items):
@@ -1044,20 +1592,20 @@ _BUILTIN_RECIPES = {
         ],
     },
     "r2": {
-        "title": "雨打树叶",
+        "title": "柔雨微风",
         "author": "夜息",
         "items": [
             {
-                "path": "备选_大雨打树叶_CC0.mp3",
+                "path": "柔和雨.hq.mp3",
                 "weight": 0.7,
-                "pan": -0.25,
+                "pan": -0.2,
                 "mode": "loop",
                 "density": 0.4,
             },
             {
-                "path": "母带_城市夜雨_CC0.mp3",
+                "path": "夜风.hq.mp3",
                 "weight": 0.3,
-                "pan": 0.1,
+                "pan": 0.25,
                 "mode": "loop",
                 "density": 0.4,
             },
@@ -1075,7 +1623,7 @@ _BUILTIN_RECIPES = {
                 "density": 0.4,
             },
             {
-                "path": "海浪_黑海.hq.mp3",
+                "path": "夜风.hq.mp3",
                 "weight": 0.3,
                 "pan": -0.22,
                 "mode": "loop",
@@ -1654,7 +2202,7 @@ class _CaptureHandler:
         self.client_address = real_handler.client_address
         self.captured = []
 
-    def send_json(self, obj, code=200):
+    def send_json(self, obj, code=200, _alert=True, extra_headers=None):
         self.captured.append((obj, code))
 
 
@@ -1716,25 +2264,53 @@ def _set_session(handler, user=None, **kwargs):
                 _SESSIONS.pop(k, None)
 
 
-def _put_temp_audio(mix, sr):
+TEMP_AUDIO_TTL = 1800
+TEMP_AUDIO_MAX_BYTES = 120 * 1024 * 1024
+TEMP_AUDIO_MAX_ITEMS = 40
+
+
+def _prune_temp_audio_locked(now=None):
+    if now is None:
+        now = time.time()
+    for k in list(_AUDIO_CACHE.keys()):
+        if now - _AUDIO_CACHE[k][2] > TEMP_AUDIO_TTL:
+            _AUDIO_CACHE.pop(k, None)
+    total_bytes = sum(entry[4] for entry in _AUDIO_CACHE.values())
+    if len(_AUDIO_CACHE) > TEMP_AUDIO_MAX_ITEMS or total_bytes > TEMP_AUDIO_MAX_BYTES:
+        ordered = sorted(_AUDIO_CACHE.items(), key=lambda kv: kv[1][2])
+        for k, entry in ordered:
+            if len(_AUDIO_CACHE) <= TEMP_AUDIO_MAX_ITEMS and total_bytes <= TEMP_AUDIO_MAX_BYTES:
+                break
+            _AUDIO_CACHE.pop(k, None)
+            total_bytes -= entry[4]
+
+
+def _put_temp_audio(mix, sr, owner_key=""):
     aid = secrets.token_hex(8)
+    nbytes = int(getattr(mix, "nbytes", 0) or 0)
+    now = time.time()
     with _STATE_LOCK:
-        _AUDIO_CACHE[aid] = (mix, sr, time.time())
-        if len(_AUDIO_CACHE) > 40:
-            oldest = sorted(_AUDIO_CACHE.items(), key=lambda kv: kv[1][2])[:10]
-            for k, _ in oldest:
-                _AUDIO_CACHE.pop(k, None)
+        _AUDIO_CACHE[aid] = (mix, sr, now, str(owner_key or ""), nbytes)
+        _prune_temp_audio_locked(now)
     return aid
 
 
-def _get_temp_audio(aid):
+def _get_temp_audio(aid, owner_key=None):
+    """返回 (status, mix, sr)，status 为 'ok' / 'missing' / 'forbidden'。"""
     if not aid:
-        return None
+        return "missing", None, 0
+    now = time.time()
     with _STATE_LOCK:
         entry = _AUDIO_CACHE.get(aid)
         if not entry:
-            return None
-        return entry[0], entry[1]
+            return "missing", None, 0
+        if now - entry[2] > TEMP_AUDIO_TTL:
+            _AUDIO_CACHE.pop(aid, None)
+            return "missing", None, 0
+        entry_owner = entry[3]
+        if entry_owner and owner_key is not None and entry_owner != str(owner_key):
+            return "forbidden", None, 0
+        return "ok", entry[0], entry[1]
 
 
 # CORS 白名单：只有这些来源能跨域调 API。
@@ -1959,7 +2535,7 @@ def run_agent_chat(handler, data, emit):
                 active_lineage_id, REFILL_LINEAGE_EDITS - 1
             )
 
-        aid = _put_temp_audio(mix, sr)
+        aid = _put_temp_audio(mix, sr, owner_key=_session_key(handler, req_user))
         quota_info = _get_quota_status(handler, user=req_user)
 
         _set_session(
@@ -2064,7 +2640,7 @@ class Handler(BaseHTTPRequestHandler):
             )
             self.send_header("Access-Control-Allow-Methods", "POST, GET, OPTIONS")
 
-    def send_json(self, obj, code=200, _alert=True):
+    def send_json(self, obj, code=200, _alert=True, extra_headers=None):
         if code >= 500 and _alert:
             err_detail = ""
             if isinstance(obj, dict):
@@ -2074,6 +2650,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_cors_headers()
+        if extra_headers:
+            for hdr_name, hdr_val in extra_headers:
+                self.send_header(hdr_name, hdr_val)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         if getattr(self, "_head_only", False):
@@ -2117,7 +2696,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "audio/mpeg" if fmt == "mp3" else "audio/wav")
         self.send_cors_headers()
         self.send_header("Accept-Ranges", "none")
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", "private, no-store")
+        self.send_header("Pragma", "no-cache")
+        self.send_header("Vary", "Authorization, Cookie")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -2133,6 +2714,7 @@ class Handler(BaseHTTPRequestHandler):
         print("[GET] " + path, flush=True)
         if not self.check_rate_limit(path):
             return
+        t0 = time.monotonic()
         try:
             self._handle_get(path)
         except Exception as ex:
@@ -2140,6 +2722,9 @@ class Handler(BaseHTTPRequestHandler):
             alerts.record_server_error(path, 500, repr(ex))
             if not getattr(self, "_response_started", False):
                 self.send_json({"error": "服务器内部错误"}, 500, _alert=False)
+        finally:
+            if path.startswith("/api/") and path not in ("/api/asset", "/api/play_audio", "/api/audio", "/api/preview_audio"):
+                _record_perf("api", (time.monotonic() - t0) * 1000.0)
 
     def _handle_get(self, path):
         if path == "/api/health":
@@ -2163,6 +2748,14 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:
                 pass
             healthy = db_ok and catalog_ok
+            runtime_info = {"python": sys.version.split()[0]}
+            try:
+                import numpy as _np
+                runtime_info["numpy"] = getattr(_np, "__version__", "")
+            except Exception:
+                pass
+            if getattr(executor, "_sf", None) is not None:
+                runtime_info["soundfile"] = getattr(executor._sf, "__version__", "")
             payload = {
                 "ok": healthy,
                 "db": db_ok,
@@ -2171,6 +2764,14 @@ class Handler(BaseHTTPRequestHandler):
                 "uptime_s": int(time.time() - SERVER_STARTED_AT),
                 "started_at": int(SERVER_STARTED_AT),
                 "pay_mode": pay.PAY_MODE,
+                "commit": SERVER_COMMIT_SHA,
+                "runtime": runtime_info,
+                "perf": _get_perf_stats(),
+                "db_stats": auth_db.get_db_stats(),
+                "cache": {
+                    "temp_audio_items": len(_AUDIO_CACHE),
+                    "active_streams": len(_ACTIVE_STREAMS),
+                },
             }
             payload.update(alerts.stats())
             self.send_json(payload, 200 if healthy else 503)
@@ -2676,27 +3277,43 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/audio":
             qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             aid = (qs.get("id", [""])[0] or "").strip()
+            user = current_user(self)
+            owner_key = _session_key(self, user)
             if not aid:
-                aid = _get_session(self, current_user(self)).get("last_audio_id", "")
-            entry = _get_temp_audio(aid)
-            if not entry:
+                aid = _get_session(self, user).get("last_audio_id", "")
+            status, mix, sr = _get_temp_audio(aid, owner_key=owner_key)
+            if status == "forbidden":
+                self.send_json(
+                    {"error": "无权访问该音频"},
+                    403,
+                    extra_headers=[("Cache-Control", "private, no-store")],
+                )
+                return
+            if status != "ok":
                 self.send_json({"error": "还没有音频"}, 404)
                 return
-            mix, sr = entry
             self.send_audio(mix, sr)
         elif path == "/api/preview_audio":
             qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             aid = (qs.get("id", [""])[0] or "").strip()
+            user = current_user(self)
+            owner_key = _session_key(self, user)
             if not aid:
-                aid = _get_session(self, current_user(self)).get("preview_audio_id", "")
-            entry = _get_temp_audio(aid)
-            if not entry:
+                aid = _get_session(self, user).get("preview_audio_id", "")
+            status, mix, sr = _get_temp_audio(aid, owner_key=owner_key)
+            if status == "forbidden":
+                self.send_json(
+                    {"error": "无权访问该试听音频"},
+                    403,
+                    extra_headers=[("Cache-Control", "private, no-store")],
+                )
+                return
+            if status != "ok":
                 self.send_json({"error": "还没有试听音频"}, 404)
                 return
-            mix, sr = entry
             self.send_audio(mix, sr)
         elif path == "/api/asset":
-            # 供前端多轨实时混音器直接拉取 CC0 原声素材（只允许库内白名单文件）
+            # 供前端多轨实时混音器直接拉取 CC0 原声素材（只允许库内白名单文件，且校验免费/全库权限）
             if _hotlink_blocked(self):
                 self.send_json({"error": "forbidden"}, 403)
                 return
@@ -2709,6 +3326,23 @@ class Handler(BaseHTTPRequestHandler):
             if not rel:
                 self.send_json({"error": "素材不在白名单"}, 404)
                 return
+            is_premium = sound_catalog.tier_of(rel) != "free"
+            if is_premium:
+                q_status = _get_quota_status(self)
+                if not q_status.get("unlocked"):
+                    self.send_json(
+                        {
+                            "error": "该素材需解锁全库后使用",
+                            "need_pay": True,
+                            "product_id": "trial3",
+                        },
+                        403,
+                        extra_headers=[
+                            ("Cache-Control", "private, no-store"),
+                            ("Vary", "Authorization, Cookie"),
+                        ],
+                    )
+                    return
             fpath = os.path.join(BASE, rel)
             if not os.path.exists(fpath):
                 self.send_json({"error": "素材文件缺失"}, 404)
@@ -2721,7 +3355,7 @@ class Handler(BaseHTTPRequestHandler):
                 if ext == ".wav"
                 else ("audio/ogg" if ext == ".ogg" else "audio/mpeg")
             )
-            _stream_audio_file(self, serve_path, ctype)
+            _stream_audio_file(self, serve_path, ctype, restricted=is_premium)
         elif path == "/api/play_audio":
             # 稳定播放文件：按名字取，支持 Range 请求（拖动/循环更稳）
             if _hotlink_blocked(self):
@@ -2732,6 +3366,37 @@ class Handler(BaseHTTPRequestHandler):
             if not name or "/" in name or "\\" in name or ".." in name:
                 self.send_json({"error": "无效音频名"}, 400)
                 return
+            is_priv = name.startswith("priv_")
+            is_post = name.startswith("post_")
+            saved_m = re.match(r"^saved_(\d+)_", name)
+            if saved_m:
+                viewer = current_user(self)
+                if not viewer or str(viewer["id"]) != saved_m.group(1):
+                    self.send_json(
+                        {"error": "该音频仅限本人播放"},
+                        403,
+                        extra_headers=[
+                            ("Cache-Control", "private, no-store"),
+                            ("Vary", "Authorization, Cookie"),
+                        ],
+                    )
+                    return
+            if is_priv:
+                q_status = _get_quota_status(self)
+                if not q_status.get("unlocked"):
+                    self.send_json(
+                        {
+                            "error": "该音频包含全库专属素材，解锁全库后可听",
+                            "need_pay": True,
+                            "product_id": "trial3",
+                        },
+                        403,
+                        extra_headers=[
+                            ("Cache-Control", "private, no-store"),
+                            ("Vary", "Authorization, Cookie"),
+                        ],
+                    )
+                    return
             fpath = os.path.join(PLAY_DIR, name)
             if not os.path.exists(fpath):
                 self.send_json({"error": "音频不存在"}, 404)
@@ -2742,7 +3407,7 @@ class Handler(BaseHTTPRequestHandler):
                 if ext == ".mp3"
                 else ("audio/ogg" if ext == ".ogg" else "audio/wav")
             )
-            _stream_audio_file(self, fpath, ctype)
+            _stream_audio_file(self, fpath, ctype, restricted=(is_priv or is_post or bool(saved_m)))
         else:
             # 非 API 路径交给静态文件服务：前端页面、图片、js/css 都从这里出
             serve_static(self, path)
@@ -2770,6 +3435,7 @@ class Handler(BaseHTTPRequestHandler):
         print("[POST] " + path, flush=True)
         if not self.check_rate_limit(path):
             return
+        t0 = time.monotonic()
         try:
             self._handle_post(path)
         except BodyTooLarge:
@@ -2793,6 +3459,9 @@ class Handler(BaseHTTPRequestHandler):
             alerts.record_server_error(path, 500, repr(ex))
             if not getattr(self, "_response_started", False):
                 self.send_json({"error": "服务器内部错误"}, 500, _alert=False)
+        finally:
+            if path.startswith("/api/"):
+                _record_perf("api", (time.monotonic() - t0) * 1000.0)
 
     def _handle_post(self, path):
         if path == "/api/client_error":
@@ -2934,11 +3603,23 @@ class Handler(BaseHTTPRequestHandler):
                 auth_db.merge_daily_quota(["c:" + cid], "u:" + str(user["id"]))
                 auth_db.claim_guest_lineages(cid, user["id"])
             token = auth_db.create_session(user["id"])
-            self.send_json({"ok": True, "token": token, "username": user["username"]})
+            cookie_val = (
+                f"yexi_token={token}; Path=/; HttpOnly; SameSite=Lax; "
+                f"Max-Age={auth_db.SESSION_SECONDS}"
+            )
+            self.send_json(
+                {"ok": True, "token": token, "username": user["username"]},
+                extra_headers=[("Set-Cookie", cookie_val)],
+            )
 
         elif path == "/api/logout":
             auth_db.logout(get_token(self))
-            self.send_json({"ok": True})
+            self.send_json(
+                {"ok": True},
+                extra_headers=[
+                    ("Set-Cookie", "yexi_token=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0")
+                ],
+            )
 
         elif path == "/api/profile/update":
             user = current_user(self)
@@ -2984,7 +3665,6 @@ class Handler(BaseHTTPRequestHandler):
             cid = _client_id(self)
             if cid:
                 auth_db.merge_daily_quota(["c:" + cid], "u:" + str(user["id"]))
-                auth_db.claim_guest_lineages(cid, user["id"])
                 auth_db.claim_guest_lineages(cid, user["id"])
             file_store = memory.FileStore(namespace=cid) if cid else memory.FileStore()
             # 四类记忆分别合并
@@ -3096,7 +3776,7 @@ class Handler(BaseHTTPRequestHandler):
                         _quota_exhausted(self.send_json, _get_quota_status(self))
                     return
 
-                aid = _put_temp_audio(mix, sr)
+                aid = _put_temp_audio(mix, sr, owner_key=_session_key(self, current_user(self)))
                 quota_info = _get_quota_status(self)
                 _set_session(
                     self,
@@ -3132,46 +3812,165 @@ class Handler(BaseHTTPRequestHandler):
                     _refund_generation_quota(resv)
 
         elif path == "/api/preview":
-            # 社区配方试听：直接给配比（或 post_id），不调 Qwen
+            # 社区配方试听：支持普通多轨或拼接段落（或 post_id），不调 Qwen
             data = read_body(self)
-            seconds = int(data.get("seconds", 20))
+            try:
+                seconds = max(1, min(PLAY_SECONDS, int(data.get("seconds", 20))))
+            except (TypeError, ValueError):
+                seconds = 20
+            try:
+                start_sec = max(0.0, float(data.get("start", 0.0) or 0.0))
+            except (TypeError, ValueError):
+                start_sec = 0.0
+
+            post = None
+            post_id = str(data.get("post_id") or "").strip()
+            raw_segments = data.get("segments")
             raw_items = data.get("items", [])
-            if not raw_items and data.get("post_id"):
-                post = auth_db.get_community_post_raw(str(data.get("post_id")).strip())
-                if post:
+            if post_id:
+                post = auth_db.get_community_post_raw(post_id)
+                if not post:
+                    self.send_json({"error": "作品不存在"}, 404)
+                    return
+                if not raw_segments and post.get("segments"):
+                    raw_segments = post.get("segments")
+                if not raw_items:
                     raw_items = post.get("items", [])
-            items = map_client_tracks(raw_items)
-            if not items:
+
+            clean_segs = _clean_segments(raw_segments) if raw_segments else []
+            items = map_client_tracks(raw_items) if not clean_segs else []
+            if not clean_segs and not items:
                 self.send_json({"error": "配方里没有可用素材"}, 400)
                 return
-            mix, sr = render(items, seconds)
-            aid = _put_temp_audio(mix, sr)
-            _set_session(self, current_user(self), preview_audio_id=aid)
+
+            viewer = current_user(self)
+            q_status = _get_quota_status(self, user=viewer)
+            has_premium = (
+                _segments_contain_premium(_normalize_timeline_segments(clean_segs))
+                if clean_segs
+                else _tracks_contain_premium(items)
+            )
+            if not post and has_premium and not q_status.get("unlocked"):
+                self.send_json(
+                    {
+                        "error": "配方包含全库专属素材，解锁全库后可使用",
+                        "need_pay": True,
+                        "product_id": "trial3",
+                    },
+                    403,
+                )
+                return
+
+            if post:
+                is_mine = bool(viewer and post.get("user_id") and viewer["id"] == post.get("user_id"))
+                if not q_status.get("unlocked") and not is_mine and has_premium:
+                    seconds = min(seconds, 20)
+                prefix = "post_" if has_premium else "pub_"
+            else:
+                prefix = "priv_" if has_premium else "pub_"
+
+            if clean_segs:
+                mix, sr = render_timeline_excerpt(clean_segs, start_sec=start_sec, seconds=seconds)
+            elif seconds < PLAY_SECONDS:
+                mix, sr = extract_excerpt_from_base(items, seconds=seconds, start_sec=start_sec, prefix=prefix)
+            else:
+                mix, sr = render(items, seconds)
+            aid = _put_temp_audio(mix, sr, owner_key=_session_key(self, viewer))
+            _set_session(self, viewer, preview_audio_id=aid)
             self.send_json({"ok": True, "audio": "/api/preview_audio?id=" + aid})
 
         elif path == "/api/play":
-            # 场景卡/播放页：按预设配方（或 post_id）直接出声，不调 Qwen、不依赖 key
+            # 场景卡/播放页/作品试听：支持多轨或拼接段落（或 post_id），直接出声
             data = read_body(self)
-            seconds = int(data.get("seconds", PLAY_SECONDS))
-            raw_items = data.get("items", [])
+            try:
+                seconds = max(1, min(PLAY_SECONDS, int(data.get("seconds", PLAY_SECONDS))))
+            except (TypeError, ValueError):
+                seconds = PLAY_SECONDS
+            try:
+                start_sec = max(0.0, float(data.get("start", 0.0) or 0.0))
+            except (TypeError, ValueError):
+                start_sec = 0.0
+
             post = None
-            if not raw_items and data.get("post_id"):
-                post = auth_db.get_community_post_raw(str(data.get("post_id")).strip())
-                if post:
+            saved_recipe = None
+            post_id = str(data.get("post_id") or "").strip()
+            recipe_id = str(data.get("recipe_id") or "").strip()
+            raw_segments = data.get("segments")
+            raw_items = data.get("items", [])
+            viewer = current_user(self)
+            if post_id:
+                post = auth_db.get_community_post_raw(post_id)
+                if not post:
+                    self.send_json({"error": "作品不存在"}, 404)
+                    return
+                if not raw_segments and post.get("segments"):
+                    raw_segments = post.get("segments")
+                if not raw_items:
                     raw_items = post.get("items", [])
-            items = map_client_tracks(raw_items)
-            if not items:
+            elif recipe_id and not raw_items and not raw_segments:
+                if not viewer:
+                    self.send_json({"error": "请先登录"}, 401)
+                    return
+                rec_obj = memory.DbStore(viewer["id"]).read("custom_recipes.json")
+                rec_list = rec_obj.get("recipes", []) if isinstance(rec_obj, dict) else []
+                for r in rec_list:
+                    if isinstance(r, dict) and str(r.get("id") or "") == recipe_id:
+                        saved_recipe = r
+                        break
+                if not saved_recipe:
+                    self.send_json({"error": "没有找到该保存配方"}, 404)
+                    return
+                raw_segments = saved_recipe.get("segments")
+                raw_items = saved_recipe.get("tracks") or saved_recipe.get("items") or []
+
+            clean_segs = _clean_segments(raw_segments) if raw_segments else []
+            items = map_client_tracks(raw_items) if not clean_segs else []
+            if not clean_segs and not items:
                 self.send_json({"error": "配方里没有可用素材"}, 400)
                 return
-            name, _ = play_file(items, seconds)
-            shown = data.get("title") or (post.get("title") if post else "") or "夜息"
+
+            q_status = _get_quota_status(self, user=viewer)
+            has_premium = (
+                _segments_contain_premium(_normalize_timeline_segments(clean_segs))
+                if clean_segs
+                else _tracks_contain_premium(items)
+            )
+            if not post and not saved_recipe and has_premium and not q_status.get("unlocked"):
+                self.send_json(
+                    {
+                        "error": "配方包含全库专属素材，解锁全库后可使用",
+                        "need_pay": True,
+                        "product_id": "trial3",
+                    },
+                    403,
+                )
+                return
+
+            if post:
+                is_mine = bool(viewer and post.get("user_id") and viewer["id"] == post.get("user_id"))
+                if not q_status.get("unlocked") and not is_mine and (has_premium or post.get("remix_policy") != "open"):
+                    seconds = min(seconds, 20)
+                prefix = "post_" if has_premium else "pub_"
+            elif saved_recipe:
+                prefix = f"saved_{viewer['id']}_" if has_premium else "pub_"
+            else:
+                prefix = "priv_" if has_premium else "pub_"
+
+            if clean_segs:
+                name, _ = play_segments_file(clean_segs, start_sec=start_sec, seconds=seconds, prefix=prefix)
+            elif seconds < PLAY_SECONDS:
+                name, _ = play_excerpt_file(items, seconds=seconds, start_sec=start_sec, prefix=prefix)
+            else:
+                name, _ = play_file(items, seconds, prefix=prefix)
+
+            shown = data.get("title") or (post.get("title") if post else (saved_recipe.get("title") if saved_recipe else "")) or "夜息"
             resp = {
                 "ok": True,
                 "name": name,
                 "audio": "/api/play_audio?name=" + name,
                 "title": shown,
             }
-            if not post:
+            if not post and items:
                 resp["items"] = [
                     {
                         "path": os.path.basename(t["rel"]),
@@ -3209,6 +4008,21 @@ class Handler(BaseHTTPRequestHandler):
                     }
                     for t in tracks
                 ]
+            has_premium = (
+                _segments_contain_premium(_normalize_timeline_segments(clean_segments))
+                if clean_segments
+                else _tracks_contain_premium(tracks)
+            )
+            if has_premium and not _get_quota_status(self).get("unlocked"):
+                self.send_json(
+                    {
+                        "error": "配方包含全库专属素材，解锁全库后可保存",
+                        "need_pay": True,
+                        "product_id": "trial3",
+                    },
+                    403,
+                )
+                return
             title = (
                 str(data.get("title") or "我的夜息配方").strip()[:40] or "我的夜息配方"
             )
@@ -3848,7 +4662,7 @@ class Handler(BaseHTTPRequestHandler):
                         _quota_exhausted(self.send_json, _get_quota_status(self, user=user))
                     return
 
-                aid = _put_temp_audio(mix, sr)
+                aid = _put_temp_audio(mix, sr, owner_key=_session_key(self, user))
                 quota_info = _get_quota_status(self, user=user)
                 _set_session(self, user, items=new_items, last_audio_id=aid)
 
@@ -3932,10 +4746,30 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
+def _start_cache_janitor():
+    def _loop():
+        while True:
+            time.sleep(900)
+            try:
+                _prune_play_cache()
+                _prune_web_asset_cache()
+                with _STATE_LOCK:
+                    _prune_temp_audio_locked()
+            except Exception:
+                pass
+
+    t = threading.Thread(target=_loop, name="yexi-cache-janitor", daemon=True)
+    t.start()
+
+
 if __name__ == "__main__":
     os.makedirs(OUT_DIR, exist_ok=True)
     os.makedirs(PLAY_DIR, exist_ok=True)
     os.makedirs(WEB_ASSET_DIR, exist_ok=True)
+    os.makedirs(PUBLISHED_AUDIO_DIR, exist_ok=True)
+    _prune_play_cache()
+    _prune_web_asset_cache()
+    _start_cache_janitor()
     # 支付配置自检：缺 key 时喊出来，但不阻断听声服务
     pay.startup_check()
     lineage.cleanup()

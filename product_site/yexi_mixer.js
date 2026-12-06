@@ -206,6 +206,10 @@
     this.currentTracks = [];
     this.isPlaying = false;
     this.masterVolume = 0.85;
+    this.maxConcurrentLoads = Math.max(1, parseInt(opts.maxConcurrentLoads, 10) || 2);
+    this.maxCachedBuffers = Math.max(4, parseInt(opts.maxCachedBuffers, 10) || 16);
+    this._inFlightLoads = 0;
+    this._loadQueue = [];
   }
 
   YexiMixer.isSupported = function() {
@@ -241,9 +245,113 @@
     return this.ctx;
   };
 
+  YexiMixer.prototype._drainLoadQueue = function() {
+    while (this._inFlightLoads < this.maxConcurrentLoads && this._loadQueue.length > 0) {
+      var job = this._loadQueue.shift();
+      this._runQueuedLoad(job);
+    }
+  };
+
+  YexiMixer.prototype._runQueuedLoad = function(job) {
+    var self = this;
+    self._inFlightLoads += 1;
+    Promise.resolve()
+      .then(job.fn)
+      .then(
+        function(val) {
+          self._inFlightLoads = Math.max(0, self._inFlightLoads - 1);
+          self._drainLoadQueue();
+          job.resolve(val);
+        },
+        function(err) {
+          self._inFlightLoads = Math.max(0, self._inFlightLoads - 1);
+          self._drainLoadQueue();
+          job.reject(err);
+        }
+      );
+  };
+
+  YexiMixer.prototype._enqueueLoad = function(fn) {
+    var self = this;
+    return new Promise(function(resolve, reject) {
+      var job = { fn: fn, resolve: resolve, reject: reject };
+      if (self._inFlightLoads < self.maxConcurrentLoads) {
+        self._runQueuedLoad(job);
+      } else {
+        self._loadQueue.push(job);
+      }
+    });
+  };
+
+  YexiMixer.prototype._evictBuffersIfOverLimit = function() {
+    var keys = Object.keys(this.buffers);
+    if (keys.length <= this.maxCachedBuffers) return;
+    var protectedMap = {};
+    var p;
+    for (p in this.channels) {
+      if (Object.prototype.hasOwnProperty.call(this.channels, p)) protectedMap[p] = true;
+    }
+    for (p in this.loadingPromises) {
+      if (Object.prototype.hasOwnProperty.call(this.loadingPromises, p)) protectedMap[p] = true;
+    }
+    var candidates = [];
+    for (var i = 0; i < keys.length; i++) {
+      var k = keys[i];
+      if (!protectedMap[k]) {
+        candidates.push({ path: k, ts: (this.buffers[k] && this.buffers[k].lastUsedAt) || 0 });
+      }
+    }
+    candidates.sort(function(a, b) { return a.ts - b.ts; });
+    var excess = keys.length - this.maxCachedBuffers;
+    for (var j = 0; j < candidates.length && excess > 0; j++) {
+      delete this.buffers[candidates[j].path];
+      excess -= 1;
+    }
+  };
+
+  YexiMixer.prototype.releaseUnusedBuffers = function(keepPaths) {
+    var keep = {};
+    var i, p;
+    if (Array.isArray(keepPaths)) {
+      for (i = 0; i < keepPaths.length; i++) {
+        if (keepPaths[i]) keep[keepPaths[i]] = true;
+      }
+    } else if (keepPaths && typeof keepPaths.forEach === "function") {
+      keepPaths.forEach(function(v) { if (v) keep[v] = true; });
+    } else if (keepPaths && typeof keepPaths === "object") {
+      for (p in keepPaths) {
+        if (Object.prototype.hasOwnProperty.call(keepPaths, p) && keepPaths[p]) keep[p] = true;
+      }
+    }
+    for (p in this.channels) {
+      if (Object.prototype.hasOwnProperty.call(this.channels, p)) {
+        keep[p] = true;
+      }
+    }
+    for (p in this.loadingPromises) {
+      if (Object.prototype.hasOwnProperty.call(this.loadingPromises, p)) {
+        keep[p] = true;
+      }
+    }
+    for (i = 0; i < this.currentTracks.length; i++) {
+      if (this.currentTracks[i] && this.currentTracks[i].path) {
+        keep[this.currentTracks[i].path] = true;
+      }
+    }
+    var removed = 0;
+    for (p in this.buffers) {
+      if (Object.prototype.hasOwnProperty.call(this.buffers, p) && !keep[p]) {
+        delete this.buffers[p];
+        removed += 1;
+      }
+    }
+    return removed;
+  };
+
   YexiMixer.prototype.loadBuffer = function(path) {
     var self = this;
     if (self.buffers[path]) {
+      self.buffers[path].lastUsedAt = Date.now();
       return Promise.resolve(self.buffers[path]);
     }
     if (self.loadingPromises[path]) {
@@ -253,8 +361,13 @@
     var url = self.apiBase + "/api/asset?name=" + encodeURIComponent(path);
     self.onLoadState(path, "loading");
 
+    var fetchOpts = { credentials: "same-origin" };
+    if (typeof global.yHeaders === "function") {
+      fetchOpts.headers = global.yHeaders(false);
+    }
+
     var attemptFetchAndDecode = function(retriesLeft) {
-      return fetch(url)
+      return fetch(url, fetchOpts)
         .then(function(res) {
           if (!res.ok) {
             throw new Error("素材加载失败 (" + res.status + ")");
@@ -279,11 +392,15 @@
         });
     };
 
-    var p = attemptFetchAndDecode(1)
+    var p = self._enqueueLoad(function() {
+      return attemptFetchAndDecode(1);
+    })
       .then(function(decoded) {
         var entry = analyzeAudioBuffer(decoded);
+        entry.lastUsedAt = Date.now();
         self.buffers[path] = entry;
         delete self.loadingPromises[path];
+        self._evictBuffersIfOverLimit();
         self.onLoadState(path, "ready");
         return entry;
       })
@@ -741,16 +858,36 @@
     }
   };
 
-  YexiMixer.prototype.preloadTracks = function(tracks) {
+  YexiMixer.prototype.preloadTracks = function(tracks, limit) {
     var self = this;
     var list = tracks || [];
-    var ps = [];
+    var seen = {};
+    var paths = [];
     for (var i = 0; i < list.length; i++) {
-      if (list[i] && list[i].path) {
-        ps.push(self.loadBuffer(list[i].path));
+      var p = list[i] && list[i].path;
+      if (p && !seen[p]) {
+        seen[p] = true;
+        paths.push(p);
       }
     }
-    return Promise.all(ps);
+    var maxC = Math.max(1, parseInt(limit, 10) || self.maxConcurrentLoads || 2);
+    if (paths.length === 0) return Promise.resolve([]);
+    var results = new Array(paths.length);
+    var nextIdx = 0;
+    function worker() {
+      if (nextIdx >= paths.length) return Promise.resolve();
+      var idx = nextIdx++;
+      return self.loadBuffer(paths[idx]).then(function(entry) {
+        results[idx] = entry;
+        return worker();
+      });
+    }
+    var workers = [];
+    var nWorkers = Math.min(maxC, paths.length);
+    for (var w = 0; w < nWorkers; w++) {
+      workers.push(worker());
+    }
+    return Promise.all(workers).then(function() { return results; });
   };
 
   YexiMixer.prototype.exportWav = function(tracks, masterVol, seconds) {

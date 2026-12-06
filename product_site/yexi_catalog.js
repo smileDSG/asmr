@@ -929,6 +929,13 @@ function ySoundMeta(filename) {
   };
 }
 
+function yFormatPanShort(pan) {
+  var p = parseFloat(pan) || 0;
+  var pct = Math.round(Math.abs(p) * 100);
+  if (pct < 5) return "正中";
+  return (p < 0 ? "左" : "右") + pct + "%";
+}
+
 function yTimeGreeting() {
   var h = new Date().getHours();
   if (h >= 0 && h < 6) {

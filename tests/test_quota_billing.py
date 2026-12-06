@@ -309,17 +309,58 @@ runpy.run_path(os.path.join({repr(BASE)}, "server.py"), run_name="__main__")
         assert c == 200 and r_prem_mat["full_access"] is True and r_prem_mat["catalog_downgraded"] is False, r_prem_mat
         assert any(t["path"] == "帐篷雨_小帐篷大雨_592996.hq.mp3" for t in r_prem_mat["tracks"]), r_prem_mat
 
-        # 12. Expired / free user can still replay previously saved premium recipe & stream its asset
+        # 12. Strict server-side audio entitlement (#01) + owner-verified saved recipe replay after expiry
+        # Unpaid/guest raw /api/play and /api/asset for premium tracks must return 403
+        c, r_unpaid_play = _http(
+            base + "/api/play",
+            method="POST",
+            body={"title": "未授权试听", "seconds": 5, "items": [{"path": "帐篷雨_小帐篷大雨_592996.hq.mp3", "weight": 0.8}]},
+            headers={"X-Yexi-Client": "expired_replay_chk"},
+        )
+        assert c == 403, (c, r_unpaid_play)
+        c_asset, _ = _http(
+            base + "/api/asset?name=" + urllib.parse.quote("帐篷雨_小帐篷大雨_592996.hq.mp3"),
+            headers={"Range": "bytes=0-1023"},
+        )
+        assert c_asset == 403, f"guest /api/asset for premium track should 403, got {c_asset}"
+
+        # Unlocked user u1_hdr can stream premium /api/asset (206 private, no-store) and save a premium recipe
+        req_asset = urllib.request.Request(
+            base + "/api/asset?name=" + urllib.parse.quote("帐篷雨_小帐篷大雨_592996.hq.mp3"),
+            headers={"Authorization": u1_hdr["Authorization"], "Range": "bytes=0-1023"},
+        )
+        with _OPENER.open(req_asset, timeout=15) as ar:
+            assert ar.status == 206 and len(ar.read()) == 1024
+            assert "no-store" in (ar.headers.get("Cache-Control") or "").lower()
+
+        c, r_save = _http(
+            base + "/api/recipes",
+            method="POST",
+            body={"title": "旧收藏", "tracks": [{"path": "帐篷雨_小帐篷大雨_592996.hq.mp3", "weight": 0.8}]},
+            headers=u1_hdr,
+        )
+        assert c == 200 and r_save.get("recipe", {}).get("id"), r_save
+        saved_rid = r_save["recipe"]["id"]
+
+        # Expire u1's full_library entitlement in SQLite and verify u1 can still replay via server-verified recipe_id
+        conn = sqlite3.connect(db_path)
+        conn.execute("UPDATE entitlements SET expire_at = ? WHERE kind = 'full_library'", (time.time() - 10,))
+        conn.commit()
+        conn.close()
+
         c, r_play = _http(
             base + "/api/play",
             method="POST",
-            body={"title": "旧收藏", "seconds": 5, "items": [{"path": "帐篷雨_小帐篷大雨_592996.hq.mp3", "weight": 0.8}]},
-            headers={"X-Yexi-Client": "expired_replay_chk"},
+            body={"title": "旧收藏", "seconds": 5, "recipe_id": saved_rid},
+            headers=u1_hdr,
         )
-        assert c == 200 and r_play.get("ok") and r_play.get("audio"), r_play
-        req_asset = urllib.request.Request(base + "/api/asset?name=" + urllib.parse.quote("帐篷雨_小帐篷大雨_592996.hq.mp3"), headers={"Range": "bytes=0-1023"})
-        with _OPENER.open(req_asset, timeout=15) as ar:
-            assert ar.status in (200, 206) and len(ar.read()) > 0
+        assert c == 200 and r_play.get("ok") and r_play.get("audio") and "saved_" in r_play["audio"], r_play
+        req_saved = urllib.request.Request(base + r_play["audio"], headers=u1_hdr)
+        with _OPENER.open(req_saved, timeout=15) as sr_resp:
+            assert sr_resp.status == 200 and len(sr_resp.read()) > 0
+            assert "no-store" in (sr_resp.headers.get("Cache-Control") or "").lower()
+        c_other, _ = _http(base + r_play["audio"], headers=u2_hdr)
+        assert c_other == 403, f"other user should not access u1 saved audio, got {c_other}"
 
         # 13. Core rule: 1 gen -> 3 free edits -> 1 quota buys 2 more edits -> exhausted 402
         conn = sqlite3.connect(db_path)

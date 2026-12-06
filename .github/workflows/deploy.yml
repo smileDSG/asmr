@@ -6,6 +6,10 @@ on:
     branches: [master]
   workflow_dispatch:
 
+concurrency:
+  group: deploy-master
+  cancel-in-progress: false
+
 jobs:
   precheck:
     name: 上线前门禁检查
@@ -25,21 +29,34 @@ jobs:
         with:
           node-version: '20'
 
-      - name: 安装运行依赖
-        run: python -m pip install -r requirements.txt
+      - name: 按锁文件校验并安装运行依赖
+        run: |
+          python --version
+          python -m pip install --require-hashes -r requirements.lock
+          python -m pip list
+
+      - name: 校验静态资源内容指纹
+        run: python backend/build_assets.py --check
 
       - name: 运行上线前门禁
         run: python tests/precheck.py
+
+      - name: 运行额度与支付回归测试
+        run: python tests/test_quota_billing.py
+
+      - name: 运行代码评审修复回归测试
+        run: python tests/test_review_fixes.py
 
   deploy:
     needs: precheck
     runs-on: ubuntu-latest
     steps:
-      - name: SSH 到服务器拉取最新代码并重启
+      - name: SSH 到服务器部署已预检版本并做健康门禁
         uses: appleboy/ssh-action@v1
         env:
           YEXI_ALERT_WEBHOOK: ${{ secrets.YEXI_ALERT_WEBHOOK }}
           YEXI_ADMIN_TOKEN: ${{ secrets.YEXI_ADMIN_TOKEN }}
+          TESTED_SHA: ${{ github.sha }}
         with:
           host: ${{ secrets.ECS_HOST }}
           username: ${{ secrets.ECS_USER }}
@@ -47,18 +64,33 @@ jobs:
           port: 22
           timeout: 30s
           command_timeout: 5m
-          envs: YEXI_ALERT_WEBHOOK,YEXI_ADMIN_TOKEN
+          envs: YEXI_ALERT_WEBHOOK,YEXI_ADMIN_TOKEN,TESTED_SHA
           script: |
             set -e
             cd /opt/yexi
             echo ">>> 更新前："
             git log -1 --oneline
-            echo ">>> 拉取最新代码："
-            git fetch origin master
-            git reset --hard origin/master
+            echo ">>> 备份当前持久化数据："
+            mkdir -p /var/backups/yexi || true
+            python3 backend/backup_data.py backup --out "/var/backups/yexi/predeploy-$(date +%Y%m%d-%H%M%S)" || true
+            echo ">>> 精确检出已预检提交 $TESTED_SHA："
+            git fetch origin "$TESTED_SHA"
+            git reset --hard "$TESTED_SHA"
+            ACTUAL_SHA=$(git rev-parse HEAD)
+            if [ "$ACTUAL_SHA" != "$TESTED_SHA" ]; then
+              echo "错误：检出版本 $ACTUAL_SHA 与预检通过版本 $TESTED_SHA 不一致"
+              exit 1
+            fi
             echo ">>> 更新后："
             git log -1 --oneline
-            echo ">>> 写服务端环境配置（强制 prod + 管理口令 + 告警 Webhook）："
+            echo ">>> 同步锁定依赖与轻量试听缓存："
+            PY_BIN="python3"
+            if [ -x /opt/yexi/.venv/bin/python ]; then
+              PY_BIN="/opt/yexi/.venv/bin/python"
+            fi
+            "$PY_BIN" -m pip install --require-hashes -r requirements.lock
+            "$PY_BIN" backend/prebuild_web_assets.py || true
+            echo ">>> 写服务端环境配置（强制 prod + 管理口令 + 提交号 + 保留目录配置）："
             # 线上没有管理口令就直接失败，绝不允许 dev 默认口令流到公网。
             if [ -z "$YEXI_ADMIN_TOKEN" ]; then
               echo "错误：GitHub Secrets 未配置 YEXI_ADMIN_TOKEN，线上服务会拒绝启动"
@@ -70,20 +102,23 @@ jobs:
                 exit 1
                 ;;
             esac
+            PRESERVED_VARS=""
+            if [ -f /etc/yexi.env ]; then
+              PRESERVED_VARS=$(grep -E '^(YEXI_DATA_DIR|YEXI_MEMORY_DIR|YEXI_CACHE_DIR|YEXI_NOWPAY)=' /etc/yexi.env || true)
+            fi
             {
               echo 'YEXI_PAY_MODE=prod'
               printf 'YEXI_ADMIN_TOKEN=%s\n' "$YEXI_ADMIN_TOKEN"
+              printf 'YEXI_COMMIT_SHA=%s\n' "$TESTED_SHA"
               if [ -n "$YEXI_ALERT_WEBHOOK" ]; then
                 printf 'YEXI_ALERT_WEBHOOK=%s\n' "$YEXI_ALERT_WEBHOOK"
               fi
+              if [ -n "$PRESERVED_VARS" ]; then
+                printf '%s\n' "$PRESERVED_VARS"
+              fi
             } > /etc/yexi.env
             chmod 600 /etc/yexi.env
-            echo "已写入 YEXI_PAY_MODE=prod 和 YEXI_ADMIN_TOKEN 到 /etc/yexi.env"
-            if [ -n "$YEXI_ALERT_WEBHOOK" ]; then
-              echo "已写入 YEXI_ALERT_WEBHOOK 到 /etc/yexi.env"
-            else
-              echo "未配置 YEXI_ALERT_WEBHOOK secret，跳过写入"
-            fi
+            echo "已写入 YEXI_PAY_MODE=prod、YEXI_ADMIN_TOKEN 和 YEXI_COMMIT_SHA=$TESTED_SHA 到 /etc/yexi.env"
             if grep -q 'EnvironmentFile' /etc/systemd/system/yexi.service 2>/dev/null; then
               echo "service 已引用 EnvironmentFile"
             else
@@ -93,11 +128,31 @@ jobs:
             fi
             systemctl daemon-reload
             systemctl restart yexi
-            sleep 3
-            echo ">>> 服务状态："
+            echo ">>> 阻塞式健康门禁（首页 200 + /api/health 版本一致）："
+            ready=0
+            for attempt in 1 2 3 4 5 6; do
+              home_code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 3 http://127.0.0.1:8000/) || home_code=000
+              health_body=$(curl -sS --max-time 3 http://127.0.0.1:8000/api/health 2>/dev/null) || health_body=""
+              health_ok=$(printf '%s' "$health_body" | "$PY_BIN" -c 'import json,sys
+try:
+ d=json.load(sys.stdin)
+ print("1" if d.get("ok") is True and d.get("commit")==sys.argv[1] else "0")
+except Exception:
+ print("0")' "$TESTED_SHA")
+              echo "attempt=$attempt home=$home_code health_ok=$health_ok"
+              if [ "$home_code" = "200" ] && [ "$health_ok" = "1" ]; then
+                ready=1
+                break
+              fi
+              sleep 2
+            done
+            if [ "$ready" != "1" ]; then
+              echo "错误：健康门禁未通过，阻断发布"
+              systemctl status yexi --no-pager || true
+              journalctl -u yexi -n 40 --no-pager || true
+              exit 1
+            fi
             systemctl is-active yexi
-            echo ">>> 页面检查："
-            curl -s -o /dev/null -w "HTTP %{http_code}\n" http://127.0.0.1:8000/
 
   # 部署完不等于部署好：用 check_install.py 从外网完整验一遍
   # （安装页 / HEAD 探文件 / APK 全量下载校验 / 二维码内容），
@@ -123,6 +178,14 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '20'
+
+      - name: 校验外网首页 200 与线上提交号一致
+        run: |
+          code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 5 http://47.101.59.166:8000/)
+          test "$code" = "200"
+          curl -fsS --max-time 5 http://47.101.59.166:8000/api/health | python -c 'import json,sys
+d=json.load(sys.stdin)
+assert d.get("ok") is True and d.get("commit") == sys.argv[1], d' "${{ github.sha }}"
 
       - name: 运行完整自检（含 APK 下载与接口校验）
         env:
