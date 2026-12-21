@@ -6,6 +6,8 @@
   var STORE_NAME = "sounds";
   var DB_VER = 1;
   var MAX_FILE_BYTES = 180 * 1024 * 1024; // 180MB 上限，防浏览器解码内存溢出
+  var FREE_LIMIT = 1;
+  var PIN_KEY = "yexi_local_free_pin_v1";
 
   var dbPromise = null;
   var metaCache = {}; // { "local_xxx": { path, name, desc, ... } }
@@ -13,6 +15,106 @@
 
   function isLocalPath(path) {
     return String(path || "").indexOf("local_") === 0;
+  }
+
+  function getPinnedPath() {
+    try {
+      return global.localStorage ? (global.localStorage.getItem(PIN_KEY) || "") : "";
+    } catch (e) {
+      return "";
+    }
+  }
+
+  function setPinnedPath(path) {
+    try {
+      if (global.localStorage) {
+        if (path) global.localStorage.setItem(PIN_KEY, String(path));
+        else global.localStorage.removeItem(PIN_KEY);
+      }
+    } catch (e) {}
+  }
+
+  function _checkFutureTs(val) {
+    if (!val) return false;
+    var n = Number(val);
+    if (!isFinite(n) || n <= 0) return false;
+    // 兼容秒级和毫秒级时间戳
+    var ms = n < 1e12 ? n * 1000 : n;
+    return ms > Date.now();
+  }
+
+  function _checkObjMember(obj) {
+    if (!obj || typeof obj !== "object") return false;
+    if (
+      obj.is_member === true ||
+      obj.is_vip === true ||
+      obj.is_pro === true ||
+      obj.entitled === true ||
+      obj.paid === true ||
+      obj.membership_active === true ||
+      obj.has_active_plan === true
+    ) {
+      return true;
+    }
+    var plan = String(obj.plan || obj.tier || obj.member_tier || "").toLowerCase().trim();
+    if (plan && plan !== "free" && plan !== "none" && plan !== "guest" && plan !== "expired") {
+      return true;
+    }
+    if (
+      _checkFutureTs(obj.membership_expires_at) ||
+      _checkFutureTs(obj.expires_at) ||
+      _checkFutureTs(obj.vip_until) ||
+      _checkFutureTs(obj.entitled_until)
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  function isMemberPayload(meData) {
+    if (meData === true) return true;
+    if (!meData || typeof meData !== "object") return false;
+    return _checkObjMember(meData) || _checkObjMember(meData.user) || _checkObjMember(meData.entitlement);
+  }
+
+  // 纯只读计算访问状态：绝不修改、绝不删除 IndexedDB 中任何已导入的音视频数据
+  function getAccessSnapshot(isMember) {
+    var member = !!isMember;
+    var total = orderedList.length;
+    if (member || total <= FREE_LIMIT) {
+      return {
+        isMember: member,
+        freeLimit: FREE_LIMIT,
+        totalCount: total,
+        lockedCount: 0,
+        activeFreePath: total === 1 ? orderedList[0].path : null,
+        canImportMore: member || total < FREE_LIMIT,
+        isLocked: function() { return false; }
+      };
+    }
+    var pinned = getPinnedPath();
+    var activePath = "";
+    for (var i = 0; i < total; i++) {
+      if (orderedList[i].path === pinned) {
+        activePath = pinned;
+        break;
+      }
+    }
+    if (!activePath) {
+      activePath = orderedList[0].path;
+      setPinnedPath(activePath);
+    }
+    return {
+      isMember: false,
+      freeLimit: FREE_LIMIT,
+      totalCount: total,
+      lockedCount: Math.max(0, total - FREE_LIMIT),
+      activeFreePath: activePath,
+      canImportMore: false,
+      isLocked: function(path) {
+        return isLocalPath(path) && String(path) !== activePath;
+      }
+    };
   }
 
   function openDb() {
@@ -211,7 +313,12 @@
   }
 
   global.YexiLocalSounds = {
+    FREE_LIMIT: FREE_LIMIT,
     isLocalPath: isLocalPath,
+    isMemberPayload: isMemberPayload,
+    getAccessSnapshot: getAccessSnapshot,
+    getPinnedPath: getPinnedPath,
+    setPinnedPath: setPinnedPath,
     listAll: listAll,
     importFile: importFile,
     loadArrayBuffer: loadArrayBuffer,

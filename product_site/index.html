@@ -1522,6 +1522,44 @@
     border-color: rgba(233, 183, 131, 0.55);
     color: #fff7eb;
   }
+  .local-sound-chip.locked {
+    opacity: 0.62;
+    background: rgba(255, 255, 255, 0.03);
+    border-style: dashed;
+    border-color: rgba(233, 183, 131, 0.26);
+    color: var(--y-text-muted);
+  }
+  .local-sound-chip.locked:hover {
+    opacity: 0.88;
+    border-color: rgba(233, 183, 131, 0.5);
+  }
+  .local-pin-btn {
+    border: none;
+    background: rgba(233, 183, 131, 0.16);
+    color: #f3d7b0;
+    border-radius: 999px;
+    padding: 2px 7px;
+    font-size: 10.5px;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  .local-pin-btn:hover { background: rgba(233, 183, 131, 0.3); color: #fff6ea; }
+  .local-lock-notice {
+    margin-top: 8px;
+    font-size: 11.5px;
+    color: rgba(233, 183, 131, 0.92);
+    line-height: 1.5;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .local-lock-notice a {
+    color: #fff2dc;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    font-weight: 500;
+  }
   .local-sound-del {
     border: none;
     background: transparent;
@@ -3842,25 +3880,89 @@ window.addEventListener("hashchange", function() {
   applyMixFromHash();
 });
 
-// ===== 本机私密导入音频 / 视频（IndexedDB，不上传服务器） =====
+// ===== 本机私密导入音频 / 视频（IndexedDB，不上传服务器；到期只上锁不删数据，续费即刻全恢复） =====
+var localMemberActive = false;
+
+function refreshLocalMembership() {
+  if (!window.YexiLocalSounds) return Promise.resolve(false);
+  return fetch("/api/me", { credentials: "same-origin" })
+    .then(function(r) { return r.ok ? r.json() : null; })
+    .then(function(d) {
+      var next = window.YexiLocalSounds.isMemberPayload(d);
+      var changed = next !== localMemberActive;
+      localMemberActive = next;
+      if (changed) {
+        renderLocalSounds();
+        renderStageNodes();
+        renderTracksUI();
+      }
+      return next;
+    })
+    .catch(function() { return localMemberActive; });
+}
+window.refreshLocalMembership = refreshLocalMembership;
+
 function renderLocalSounds() {
   var box = document.getElementById("localSoundList");
   if (!box || !window.YexiLocalSounds) return;
   var list = window.YexiLocalSounds.getCachedList();
+  var snap = window.YexiLocalSounds.getAccessSnapshot(localMemberActive);
+  var btn = document.getElementById("localImportBtn");
+  if (btn && !btn.disabled) {
+    btn.textContent = snap.canImportMore ? "+ 导入音频 / 视频" : "会员不限导入";
+  }
+
+  // 若会员到期且正在播放被锁定的本地轨道，仅移出当前声场，绝不删除 IndexedDB 文件
+  var removedLocked = false;
+  for (var k = 0; k < list.length; k++) {
+    if (snap.isLocked(list[k].path) && hasTrack(list[k].path)) {
+      removeTrack(list[k].path);
+      removedLocked = true;
+    }
+  }
+  if (removedLocked) {
+    renderStageNodes();
+    renderTracksUI();
+  }
+
   box.innerHTML = "";
   for (var i = 0; i < list.length; i++) {
     (function(meta) {
-      var active = hasTrack(meta.path);
+      var locked = snap.isLocked(meta.path);
+      var active = !locked && hasTrack(meta.path);
       var chip = document.createElement("div");
-      chip.className = "local-sound-chip" + (active ? " on" : "");
-      chip.title = meta.desc || "点击加入声场并无缝循环播放";
+      chip.className = "local-sound-chip" + (active ? " on" : "") + (locked ? " locked" : "");
+      chip.title = locked
+        ? "会员已到期，文件安全保存在本机；续费伴眠会员立即恢复，或点「换这条」设为当前免费可听轨道"
+        : (meta.desc || "点击加入声场并无缝循环播放");
       chip.innerHTML =
+        (locked ? '<span aria-hidden="true">🔒</span>' : '') +
         '<span>' + yEscape(meta.name) + '</span>' +
+        (locked ? '<button type="button" class="local-pin-btn" title="设为当前免费可听轨道">换这条</button>' : '') +
         '<button type="button" class="local-sound-del" title="从本机删除">×</button>';
+
       chip.onclick = function(e) {
-        if (e.target && e.target.closest && e.target.closest(".local-sound-del")) return;
+        if (e.target && e.target.closest && (e.target.closest(".local-sound-del") || e.target.closest(".local-pin-btn"))) return;
+        if (locked) {
+          showToast("已安全保留全部 " + snap.totalCount + " 条本机音频，续费伴眠会员即可全部恢复播放");
+          return;
+        }
         toggleLibrarySound(meta);
       };
+
+      var pinBtn = chip.querySelector(".local-pin-btn");
+      if (pinBtn) {
+        pinBtn.onclick = function(e) {
+          e.stopPropagation();
+          var prevFree = snap.activeFreePath;
+          if (prevFree && hasTrack(prevFree)) removeTrack(prevFree);
+          window.YexiLocalSounds.setPinnedPath(meta.path);
+          renderLocalSounds();
+          if (!hasTrack(meta.path)) toggleLibrarySound(meta);
+          showToast("已切换「" + meta.name + "」为当前免费可听轨道");
+        };
+      }
+
       chip.querySelector(".local-sound-del").onclick = function(e) {
         e.stopPropagation();
         if (hasTrack(meta.path)) removeTrack(meta.path);
@@ -3877,10 +3979,27 @@ function renderLocalSounds() {
       box.appendChild(chip);
     })(list[i]);
   }
+
+  var oldNotice = document.getElementById("localLockNotice");
+  if (oldNotice && oldNotice.parentNode) oldNotice.parentNode.removeChild(oldNotice);
+  if (snap.lockedCount > 0) {
+    var notice = document.createElement("div");
+    notice.id = "localLockNotice";
+    notice.className = "local-lock-notice";
+    notice.innerHTML =
+      '<span>已安全保留你导入的全部 ' + snap.totalCount + ' 条私密音频（当前免费可听 1 条，' + snap.lockedCount + ' 条已加锁保护，绝不删除）。</span>' +
+      '<a href="pricing.html">续费伴眠会员 · 1 秒全部恢复 →</a>';
+    box.parentNode.appendChild(notice);
+  }
 }
 
 function handleLocalImportFiles(fileList) {
   if (!fileList || !fileList.length || !window.YexiLocalSounds) return;
+  var snap = window.YexiLocalSounds.getAccessSnapshot(localMemberActive);
+  if (!snap.canImportMore) {
+    showToast("免费版支持本机导入 1 条（已存 " + snap.totalCount + " 条），开通伴眠会员即可不限条数");
+    return;
+  }
   var file = fileList[0];
   var btn = document.getElementById("localImportBtn");
   var hint = document.getElementById("localImportHint");
@@ -3918,6 +4037,14 @@ function handleLocalImportFiles(fileList) {
   if (!btn || !inp || !box) return;
 
   btn.onclick = function() {
+    if (window.YexiLocalSounds) {
+      var snap = window.YexiLocalSounds.getAccessSnapshot(localMemberActive);
+      if (!snap.canImportMore) {
+        showToast("免费版支持本机导入 1 条，开通伴眠会员可不限条数");
+        setTimeout(function() { location.href = "pricing.html"; }, 900);
+        return;
+      }
+    }
     inp.value = "";
     inp.click();
   };
@@ -3940,6 +4067,14 @@ function handleLocalImportFiles(fileList) {
       handleLocalImportFiles(e.dataTransfer.files);
     }
   });
+
+  // 切回页面或支付完成后自动重查会员状态，确保续费后 1 秒全解锁
+  document.addEventListener("visibilitychange", function() {
+    if (!document.hidden) refreshLocalMembership();
+  });
+  window.addEventListener("focus", function() {
+    refreshLocalMembership();
+  });
 })();
 
 // 初始化（旧 ?say=... 链接自动跳去 AI 配声页）
@@ -3957,11 +4092,14 @@ if (new URLSearchParams(location.search).get("say")) {
   loadSavedWorks();
   loadAiPickedRecipes();
   if (window.YexiLocalSounds) {
-    window.YexiLocalSounds.listAll().then(function() {
+    Promise.all([
+      window.YexiLocalSounds.listAll().catch(function() { return []; }),
+      refreshLocalMembership()
+    ]).then(function() {
       renderLocalSounds();
       renderStageNodes();
       renderTracksUI();
-    }).catch(function() {});
+    });
   }
 
   var aiMoreBtn = document.getElementById("aiPicksMore");
