@@ -8,6 +8,7 @@
   var MAX_FILE_BYTES = 180 * 1024 * 1024; // 180MB 上限，防浏览器解码内存溢出
   var FREE_LIMIT = 1;
   var PIN_KEY = "yexi_local_free_pin_v1";
+  var PIN_LOCKED_KEY = "yexi_local_free_pin_locked_v1";
 
   var dbPromise = null;
   var metaCache = {}; // { "local_xxx": { path, name, desc, ... } }
@@ -25,13 +26,34 @@
     }
   }
 
-  function setPinnedPath(path) {
+  function isPinLocked() {
+    try {
+      return !!(global.localStorage && global.localStorage.getItem(PIN_LOCKED_KEY) === "1");
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function clearFreePin() {
     try {
       if (global.localStorage) {
-        if (path) global.localStorage.setItem(PIN_KEY, String(path));
-        else global.localStorage.removeItem(PIN_KEY);
+        global.localStorage.removeItem(PIN_KEY);
+        global.localStorage.removeItem(PIN_LOCKED_KEY);
       }
     } catch (e) {}
+  }
+
+  // 到期后仅允许一开始选择 1 次保留轨道，选定即锁死，杜绝反复切换白嫖
+  function confirmFreeChoice(path) {
+    if (!path || !isLocalPath(path)) return false;
+    if (isPinLocked()) return false;
+    try {
+      if (global.localStorage) {
+        global.localStorage.setItem(PIN_KEY, String(path));
+        global.localStorage.setItem(PIN_LOCKED_KEY, "1");
+      }
+    } catch (e) {}
+    return true;
   }
 
   function _checkFutureTs(val) {
@@ -81,38 +103,71 @@
   function getAccessSnapshot(isMember) {
     var member = !!isMember;
     var total = orderedList.length;
-    if (member || total <= FREE_LIMIT) {
+    if (member) {
+      // 有效会员/续费成功：清空历史到期锁，100% 立即全解锁
+      clearFreePin();
       return {
-        isMember: member,
+        isMember: true,
+        freeLimit: FREE_LIMIT,
+        totalCount: total,
+        lockedCount: 0,
+        activeFreePath: null,
+        needsChoice: false,
+        choiceLocked: false,
+        canImportMore: true,
+        isLocked: function() { return false; }
+      };
+    }
+    if (total <= FREE_LIMIT) {
+      clearFreePin();
+      return {
+        isMember: false,
         freeLimit: FREE_LIMIT,
         totalCount: total,
         lockedCount: 0,
         activeFreePath: total === 1 ? orderedList[0].path : null,
-        canImportMore: member || total < FREE_LIMIT,
+        needsChoice: false,
+        choiceLocked: false,
+        canImportMore: total < FREE_LIMIT,
         isLocked: function() { return false; }
       };
     }
+    // 非会员且本地已存 > 1 条（会员到期场景）
+    var lockedChoice = isPinLocked();
     var pinned = getPinnedPath();
-    var activePath = "";
+    var pinnedExists = false;
     for (var i = 0; i < total; i++) {
       if (orderedList[i].path === pinned) {
-        activePath = pinned;
+        pinnedExists = true;
         break;
       }
     }
-    if (!activePath) {
-      activePath = orderedList[0].path;
-      setPinnedPath(activePath);
+    if (!lockedChoice) {
+      // 尚未做一次性选择：先全部待选，选定 1 条后立刻锁死
+      return {
+        isMember: false,
+        freeLimit: FREE_LIMIT,
+        totalCount: total,
+        lockedCount: total,
+        activeFreePath: null,
+        needsChoice: true,
+        choiceLocked: false,
+        canImportMore: false,
+        isLocked: function(path) { return isLocalPath(path); }
+      };
     }
+    var activePath = pinnedExists ? pinned : "";
     return {
       isMember: false,
       freeLimit: FREE_LIMIT,
       totalCount: total,
-      lockedCount: Math.max(0, total - FREE_LIMIT),
-      activeFreePath: activePath,
+      lockedCount: Math.max(0, total - (activePath ? 1 : 0)),
+      activeFreePath: activePath || null,
+      needsChoice: false,
+      choiceLocked: true,
       canImportMore: false,
       isLocked: function(path) {
-        return isLocalPath(path) && String(path) !== activePath;
+        return isLocalPath(path) && (!activePath || String(path) !== activePath);
       }
     };
   }
@@ -318,7 +373,9 @@
     isMemberPayload: isMemberPayload,
     getAccessSnapshot: getAccessSnapshot,
     getPinnedPath: getPinnedPath,
-    setPinnedPath: setPinnedPath,
+    isPinLocked: isPinLocked,
+    confirmFreeChoice: confirmFreeChoice,
+    clearFreePin: clearFreePin,
     listAll: listAll,
     importFile: importFile,
     loadArrayBuffer: loadArrayBuffer,

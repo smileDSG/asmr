@@ -3932,19 +3932,32 @@ function renderLocalSounds() {
       var active = !locked && hasTrack(meta.path);
       var chip = document.createElement("div");
       chip.className = "local-sound-chip" + (active ? " on" : "") + (locked ? " locked" : "");
-      chip.title = locked
-        ? "会员已到期，文件安全保存在本机；续费伴眠会员立即恢复，或点「换这条」设为当前免费可听轨道"
-        : (meta.desc || "点击加入声场并无缝循环播放");
+      chip.title = snap.needsChoice
+        ? "会员已到期，点击选择这一条作为免费保留轨道（仅可选一次）"
+        : (locked
+          ? "会员已到期，文件安全保存在本机；续费伴眠会员 1 秒全部恢复播放"
+          : (meta.desc || "点击加入声场并无缝循环播放"));
       chip.innerHTML =
         (locked ? '<span aria-hidden="true">🔒</span>' : '') +
         '<span>' + yEscape(meta.name) + '</span>' +
-        (locked ? '<button type="button" class="local-pin-btn" title="设为当前免费可听轨道">换这条</button>' : '') +
+        (snap.needsChoice ? '<button type="button" class="local-pin-btn" title="仅可选一次，选定后锁定">选这条保留</button>' : '') +
         '<button type="button" class="local-sound-del" title="从本机删除">×</button>';
+
+      function doConfirmOneTimeChoice() {
+        if (!window.YexiLocalSounds.confirmFreeChoice(meta.path)) return;
+        renderLocalSounds();
+        if (!hasTrack(meta.path)) toggleLibrarySound(meta);
+        showToast("已锁定保留「" + meta.name + "」为免费可听轨道（其余续费后立即全恢复）");
+      }
 
       chip.onclick = function(e) {
         if (e.target && e.target.closest && (e.target.closest(".local-sound-del") || e.target.closest(".local-pin-btn"))) return;
+        if (snap.needsChoice) {
+          doConfirmOneTimeChoice();
+          return;
+        }
         if (locked) {
-          showToast("已安全保留全部 " + snap.totalCount + " 条本机音频，续费伴眠会员即可全部恢复播放");
+          showToast("免费保留轨道已锁定，其余 " + snap.lockedCount + " 条已安全保存，续费伴眠会员即可全部恢复");
           return;
         }
         toggleLibrarySound(meta);
@@ -3954,12 +3967,7 @@ function renderLocalSounds() {
       if (pinBtn) {
         pinBtn.onclick = function(e) {
           e.stopPropagation();
-          var prevFree = snap.activeFreePath;
-          if (prevFree && hasTrack(prevFree)) removeTrack(prevFree);
-          window.YexiLocalSounds.setPinnedPath(meta.path);
-          renderLocalSounds();
-          if (!hasTrack(meta.path)) toggleLibrarySound(meta);
-          showToast("已切换「" + meta.name + "」为当前免费可听轨道");
+          doConfirmOneTimeChoice();
         };
       }
 
@@ -3982,12 +3990,20 @@ function renderLocalSounds() {
 
   var oldNotice = document.getElementById("localLockNotice");
   if (oldNotice && oldNotice.parentNode) oldNotice.parentNode.removeChild(oldNotice);
-  if (snap.lockedCount > 0) {
+  if (snap.needsChoice) {
+    var choiceNotice = document.createElement("div");
+    choiceNotice.id = "localLockNotice";
+    choiceNotice.className = "local-lock-notice";
+    choiceNotice.innerHTML =
+      '<span>会员已到期，已安全保留全部 ' + snap.totalCount + ' 条私密音频：请选 1 条继续免费听（仅可选一次，选定后锁定，绝不删文件）。</span>' +
+      '<a href="pricing.html">或直接续费 · 1 秒全部恢复 →</a>';
+    box.parentNode.appendChild(choiceNotice);
+  } else if (snap.lockedCount > 0) {
     var notice = document.createElement("div");
     notice.id = "localLockNotice";
     notice.className = "local-lock-notice";
     notice.innerHTML =
-      '<span>已安全保留你导入的全部 ' + snap.totalCount + ' 条私密音频（当前免费可听 1 条，' + snap.lockedCount + ' 条已加锁保护，绝不删除）。</span>' +
+      '<span>已安全保留你导入的全部 ' + snap.totalCount + ' 条私密音频（免费保留轨道已锁定，其余 ' + snap.lockedCount + ' 条加锁保护，绝不删除）。</span>' +
       '<a href="pricing.html">续费伴眠会员 · 1 秒全部恢复 →</a>';
     box.parentNode.appendChild(notice);
   }
