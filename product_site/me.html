@@ -232,6 +232,12 @@
   .card-acts{gap:16px}
 }
 </style>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#0d0919">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="夜息">
+<link rel="apple-touch-icon" href="img/moon-water.jpg">
 </head>
 <body>
 <div class="ambient-stage" id="ambientStage"></div>
@@ -248,7 +254,10 @@
   <header class="page-hero">
     <div class="ph-row">
       <h1 id="profileName">深夜旅人</h1>
-      <a class="ph-act" href="index.html">+ 新调一段</a>
+      <div style="display:flex;gap:8px;align-items:center">
+        <a class="ph-act" href="pricing.html" style="background:rgba(233,183,131,.14);color:#ffe7c2">会员方案</a>
+        <a class="ph-act" href="index.html">+ 新调一段</a>
+      </div>
     </div>
 
     <div class="profile-meta">
@@ -260,6 +269,16 @@
     <p class="profile-caption" id="profileSub">正在同步你的夜息档案…</p>
 
     <p class="guest-line" id="guestBanner" style="display:none">数据只存在这台机器的浏览器里 · <a href="auth.html?from=me.html">登录后跨设备同步</a></p>
+    <p class="guest-line" id="recoveryBar" style="display:none">忘记密码凭恢复码找回 · <a href="javascript:void(0)" id="rotateRecBtn">生成 / 重置恢复码</a></p>
+    <div id="recKeyBox" style="display:none;margin-top:12px;padding:14px 16px;border-radius:14px;background:rgba(234,180,100,0.12);border:1px solid rgba(234,180,100,0.38);text-align:left">
+      <div style="font-size:12px;color:#ffdca8;line-height:1.65;margin-bottom:10px">⚠ 重要：这是找回密码的唯一凭证，<b>只会显示这一次，刷新或收起后无法再查看</b>。请立刻复制或下载存到备忘录里。</div>
+      <div id="recCodeResult" style="font-family:monospace;font-size:18px;letter-spacing:0.14em;color:#fff7eb;background:rgba(5,3,10,0.65);padding:10px 12px;border-radius:10px;text-align:center;margin-bottom:10px;user-select:all"></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" class="y-btn-ghost" id="meRecCopyBtn" style="flex:1;min-width:90px">复制恢复码</button>
+        <button type="button" class="y-btn-ghost" id="meRecDownBtn" style="flex:1;min-width:90px">下载 .txt</button>
+        <button type="button" class="y-btn-primary" id="meRecCloseBtn" style="flex:1;min-width:90px">我已保存，收起</button>
+      </div>
+    </div>
   </header>
 
   <nav class="sub-tabs" id="subTabs">
@@ -463,6 +482,23 @@ function playRecipe(playKey, opts) {
     });
 }
 
+function openOnHomePlay(opts) {
+  var payload = {
+    id: "",
+    name: opts.title || "夜息",
+    sub: opts.sub || ("来自「借来的夜晚」· by " + (opts.author || "夜息")),
+    tracks: opts.items || [],
+    postId: opts.postId || "",
+    usePostId: !!opts.usePostId,
+    img: opts.img || "img/night-lake-stars.jpg",
+    accent: opts.accent || "#8e74e8"
+  };
+  try {
+    sessionStorage.setItem("yezi_home_play", JSON.stringify(payload));
+  } catch (e) {}
+  location.href = "home.html";
+}
+
 function openInDiy(recipe, asRemix) {
   var items = recipe.items || recipe.tracks || [];
   var code = yEncodeMix({ title: recipe.title || "夜息声景", tracks: items });
@@ -495,6 +531,68 @@ function renderProfileHeader() {
   document.getElementById("statStars").textContent = stats.total_stars_received || 0;
   document.getElementById("statForks").textContent = stats.total_forks_received || 0;
   document.getElementById("guestBanner").style.display = logged ? "none" : "block";
+  var recBar = document.getElementById("recoveryBar");
+  if (recBar) recBar.style.display = logged ? "block" : "none";
+}
+
+var rotateRecBtn = document.getElementById("rotateRecBtn");
+var latestMeRecCode = "";
+if (rotateRecBtn) {
+  rotateRecBtn.onclick = function() {
+    if (!window.confirm("生成新的恢复码后，旧恢复码会立即失效，且新恢复码只显示一次。确定生成吗？")) return;
+    var box = document.getElementById("recKeyBox");
+    var out = document.getElementById("recCodeResult");
+    box.style.display = "block";
+    out.textContent = "生成中…";
+    yPost("/api/recovery_code/rotate", {})
+      .then(function(r) { return r.json(); })
+      .then(function(d) {
+        if (!d || !d.ok || !d.recovery_code) {
+          out.textContent = (d && d.error) || "生成失败";
+          return;
+        }
+        latestMeRecCode = d.recovery_code;
+        out.textContent = d.recovery_code;
+      })
+      .catch(function() { out.textContent = "请求失败"; });
+  };
+}
+var meRecCopyBtn = document.getElementById("meRecCopyBtn");
+if (meRecCopyBtn) {
+  meRecCopyBtn.onclick = function() {
+    if (!latestMeRecCode) return;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(latestMeRecCode).then(function() {
+        meRecCopyBtn.textContent = "已复制 ✓";
+        setTimeout(function() { meRecCopyBtn.textContent = "复制恢复码"; }, 1800);
+      }).catch(function() {});
+    }
+  };
+}
+var meRecDownBtn = document.getElementById("meRecDownBtn");
+if (meRecDownBtn) {
+  meRecDownBtn.onclick = function() {
+    if (!latestMeRecCode) return;
+    var u = (hubData && hubData.username) || "yexi";
+    var content = "夜息账号恢复码（请妥善保管，勿泄露给他人）\n用户名：" + u + "\n恢复码：" + latestMeRecCode + "\n";
+    var blob = new Blob([content], { type: "text/plain;charset=utf-8" });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url;
+    a.download = "夜息_恢复码_" + u + ".txt";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function() { URL.revokeObjectURL(url); }, 2000);
+  };
+}
+var meRecCloseBtn = document.getElementById("meRecCloseBtn");
+if (meRecCloseBtn) {
+  meRecCloseBtn.onclick = function() {
+    latestMeRecCode = "";
+    document.getElementById("recCodeResult").textContent = "";
+    document.getElementById("recKeyBox").style.display = "none";
+  };
 }
 
 function renderMineTab(container) {
@@ -555,8 +653,9 @@ function renderMineTab(container) {
             '<button type="button" class="policy-opt' + (policy === "listen_only" ? " on" : "") + '" data-pid="' + yEscape(p.id) + '" data-pol="listen_only">仅限聆听</button>' +
           '</div>' +
           '<div class="card-acts">' +
+            '<button type="button" class="y-btn-primary" id="home_post_' + yEscape(p.id) + '">▶ 去首页播放</button>' +
             '<button type="button" class="y-btn-ghost" id="play_post_' + yEscape(p.id) + '">' + (activePlayId === ("post_" + p.id) ? "暂停" : "试听") + '</button>' +
-            '<button type="button" class="y-btn-primary" id="diy_post_' + yEscape(p.id) + '">进工坊调整</button>' +
+            '<button type="button" class="y-btn-ghost" id="diy_post_' + yEscape(p.id) + '">进工坊调整</button>' +
             '<button type="button" class="btn-danger-ghost" id="del_post_' + yEscape(p.id) + '">删除</button>' +
           '</div>' +
           '<div class="item-msg" id="msg_post_' + yEscape(p.id) + '"></div>' +
@@ -590,8 +689,9 @@ function renderMineTab(container) {
             '</div>' +
           '</div>' +
           '<div class="card-acts">' +
+            '<button type="button" class="y-btn-primary" id="home_draft_' + yEscape(c.id) + '">▶ 去首页播放</button>' +
             '<button type="button" class="y-btn-ghost" id="play_draft_' + yEscape(c.id) + '">' + (activePlayId === ("draft_" + c.id) ? "暂停" : "试听") + '</button>' +
-            '<button type="button" class="y-btn-primary" id="diy_draft_' + yEscape(c.id) + '">打开编辑</button>' +
+            '<button type="button" class="y-btn-ghost" id="diy_draft_' + yEscape(c.id) + '">打开编辑</button>' +
             '<button type="button" class="btn-danger-ghost" id="del_draft_' + yEscape(c.id) + '">删除</button>' +
           '</div>' +
           '<div class="item-msg" id="msg_draft_' + yEscape(c.id) + '"></div>' +
@@ -630,8 +730,9 @@ function renderMineTab(container) {
               '</div>' +
             '</div>' +
             '<div class="card-acts">' +
+              '<button type="button" class="y-btn-primary" id="home_' + aiKey + '">▶ 去首页播放</button>' +
               '<button type="button" class="y-btn-ghost" id="play_' + aiKey + '">' + (activePlayId === aiKey ? "暂停" : "试听") + '</button>' +
-              '<button type="button" class="y-btn-primary" id="diy_' + aiKey + '">去工坊接着改</button>' +
+              '<button type="button" class="y-btn-ghost" id="diy_' + aiKey + '">去工坊接着改</button>' +
               '<button type="button" class="btn-danger-ghost" id="del_' + aiKey + '">删除</button>' +
             '</div>' +
             '<div class="item-msg" id="msg_' + aiKey + '"></div>' +
@@ -647,6 +748,9 @@ function renderMineTab(container) {
     (function(a) {
       var aiKey = "ai_" + a.key;
       var lead = ySoundMeta(a.items && a.items.length ? a.items[0].path : "");
+      document.getElementById("home_" + aiKey).onclick = function() {
+        openOnHomePlay({ title: a.title, sub: "来自「AI 配声收藏」", items: a.items, img: lead.img, accent: lead.accent });
+      };
       document.getElementById("play_" + aiKey).onclick = function() {
         playRecipe(aiKey, { title: a.title, items: a.items, img: lead.img, accent: lead.accent });
       };
@@ -670,6 +774,10 @@ function renderMineTab(container) {
   for (var pi = 0; pi < myPosts.length; pi++) {
     (function(p) {
       var pKey = "post_" + p.id;
+      document.getElementById("home_" + pKey).onclick = function() {
+        var lead = ySoundMeta(p.lead_path || (p.items && p.items[0] ? p.items[0].path : ""));
+        openOnHomePlay({ title: p.title, sub: "来自「我的配方」", items: p.items, img: lead.img, accent: lead.accent });
+      };
       document.getElementById("play_" + pKey).onclick = function() {
         var lead = ySoundMeta(p.lead_path || (p.items && p.items[0] ? p.items[0].path : ""));
         playRecipe(pKey, { title: p.title, items: p.items, img: lead.img, accent: lead.accent });
@@ -715,6 +823,17 @@ function renderMineTab(container) {
       var dKey = "draft_" + c.id;
       var cTracks = c.tracks || c.items || [];
       var cLead = ySoundMeta(cTracks.length ? cTracks[0].path : "");
+      document.getElementById("home_" + dKey).onclick = function() {
+        var hasLoc = false;
+        for (var li = 0; li < cTracks.length; li++) {
+          if (String((cTracks[li] && cTracks[li].path) || "").indexOf("local_") === 0) hasLoc = true;
+        }
+        if (hasLoc) {
+          openInDiy(c, false);
+          return;
+        }
+        openOnHomePlay({ title: c.title, sub: "来自「工坊私人草稿」", items: cTracks, img: cLead.img, accent: cLead.accent });
+      };
       document.getElementById("play_" + dKey).onclick = function() {
         playRecipe(dKey, { title: c.title, items: cTracks, img: cLead.img, accent: cLead.accent });
       };
@@ -803,8 +922,9 @@ function renderBorrowedTab(container) {
           '</div>' +
         '</div>' +
         '<div class="card-acts">' +
+          '<button type="button" class="y-btn-primary" id="home_star_' + yEscape(r.id) + '">▶ 去首页播放</button>' +
           '<button type="button" class="y-btn-ghost" id="play_star_' + yEscape(r.id) + '">' + (activePlayId === ("star_" + r.id) ? "暂停" : "试听") + '</button>' +
-          (canRemix ? '<button type="button" class="y-btn-primary" id="remix_star_' + yEscape(r.id) + '">↻ Remix 微调</button>' : '') +
+          (canRemix ? '<button type="button" class="y-btn-ghost" id="remix_star_' + yEscape(r.id) + '">↻ Remix 微调</button>' : '') +
           '<button type="button" class="btn-danger-ghost" id="unstar_' + yEscape(r.id) + '">移出夜藏</button>' +
         '</div>' +
         '<div class="item-msg" id="msg_star_' + yEscape(r.id) + '"></div>' +
@@ -820,6 +940,18 @@ function renderBorrowedTab(container) {
         ? { img: r.img, accent: r.accent }
         : ySoundMeta(r.lead_path || (r.items && r.items[0] ? r.items[0].path : ""));
       var key = "star_" + r.id;
+
+      document.getElementById("home_" + key).onclick = function() {
+        openOnHomePlay({
+          title: r.title,
+          author: r.author || "夜息",
+          postId: r.id,
+          usePostId: !isBuiltin && r.items_locked,
+          items: r.items,
+          img: lead.img,
+          accent: lead.accent
+        });
+      };
 
       document.getElementById("play_" + key).onclick = function() {
         playRecipe(key, {

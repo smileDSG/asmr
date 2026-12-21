@@ -412,11 +412,14 @@ def _render_intermittent_track(path, frames, sr, density):
 
 
 def render(items, seconds):
-    # 按配比、恒定响度对齐与声像拼一段成品，零音质处理
+    # 按配比、恒定响度对齐与声像拼一段真正首尾无缝闭合的成品，零音质处理
     import numpy as np
     sr = 44100
     frames = int(sr * seconds)
-    mix = np.zeros((frames, 2), dtype="float32")
+    xfade = min(int(sr * 1.5), frames // 6)
+    render_frames = frames + xfade
+    mix = np.zeros((render_frames, 2), dtype="float32")
+    active_count = sum(1 for raw in items if _normalize_track_spec(raw)["rel"] and _normalize_track_spec(raw)["weight"] > 0)
     for raw in items:
         spec = _normalize_track_spec(raw)
         rel = spec["rel"]
@@ -426,10 +429,10 @@ def render(items, seconds):
         path = os.path.join(BASE, rel)
         if not os.path.exists(path):
             continue
-        if spec["mode"] == "intermittent":
-            seg = _render_intermittent_track(path, frames, sr, spec["density"])
+        if spec["mode"] == "intermittent" and active_count > 1:
+            seg = _render_intermittent_track(path, render_frames, sr, spec["density"])
         else:
-            seg = executor.load_loop(path, frames, sr)
+            seg = executor.load_loop(path, render_frames, sr)
             cal_gain = _calc_active_rms_gain(seg, sr)
             seg = seg * cal_gain
 
@@ -444,6 +447,16 @@ def render(items, seconds):
 
         mix += seg * w
 
+    # 用多渲染出来的 xfade 尾段与头段做等功率余弦闭合，去掉首尾归零淡入淡出，使 <audio loop> 彻底无缝
+    if xfade > 64 and len(mix) >= frames + xfade:
+        theta = np.linspace(0.0, np.pi * 0.5, xfade, dtype="float32")[:, None]
+        tail = mix[frames:frames + xfade].copy()
+        head = mix[:xfade].copy()
+        mix = mix[:frames].copy()
+        mix[:xfade] = head * np.sin(theta) + tail * np.cos(theta)
+    else:
+        mix = mix[:frames]
+
     mix_rms = float(np.sqrt(np.mean(mix ** 2))) if len(mix) > 0 else 0.0
     if mix_rms > 1e-6:
         mix_gain = _clamp(0.025 / mix_rms, 0.25, 4.0)
@@ -455,10 +468,6 @@ def render(items, seconds):
     peak = float(np.max(np.abs(mix))) if len(mix) > 0 else 0.0
     if peak > 0.95:
         mix = mix * (0.95 / peak)
-    fi = min(int(sr * 0.5), frames // 2)
-    if fi > 0:
-        mix[:fi] *= np.linspace(0, 1, fi, dtype="float32")[:, None]
-        mix[-fi:] *= np.linspace(1, 0, fi, dtype="float32")[:, None]
     return mix, sr
 
 
@@ -485,10 +494,32 @@ def find_relpath(name):
 # ---- 稳定播放：按配方内容落盘，URL 不随别的试听改变，供跨页面/场景卡使用 ----
 PLAY_DIR = os.path.join(OUT_DIR, "play")
 PLAY_SECONDS = 60   # 场景卡/播放页用 60 秒循环基底，前端 loop 播放
+MAX_PLAY_CACHE_FILES = 50   # 最多保留最近使用的 50 个 WAV 缓存（约 500MB），防云服务器爆盘
+
+
+def _prune_play_cache():
+    try:
+        files = []
+        for fn in os.listdir(PLAY_DIR):
+            if not fn.endswith(".wav"):
+                continue
+            fp = os.path.join(PLAY_DIR, fn)
+            if os.path.isfile(fp):
+                files.append((os.path.getmtime(fp), fp))
+        if len(files) <= MAX_PLAY_CACHE_FILES:
+            return
+        files.sort(key=lambda x: x[0])
+        for _, fp in files[:len(files) - MAX_PLAY_CACHE_FILES]:
+            try:
+                os.remove(fp)
+            except OSError:
+                pass
+    except OSError:
+        pass
 
 
 def play_file(items, seconds=PLAY_SECONDS):
-    # 配方按内容取哈希做文件名：同样的配比复用同一个文件
+    # 配方按内容与时长取哈希做文件名：同样的配比复用同一个文件，多人并发不串音
     os.makedirs(PLAY_DIR, exist_ok=True)
     parts = []
     for raw in items:
@@ -500,12 +531,18 @@ def play_file(items, seconds=PLAY_SECONDS):
             parts.append("%s:%.3f:%.2f:%s:%.2f" % (
                 base, spec["weight"], spec["pan"], spec["mode"], spec["density"]
             ))
-    key = "v2|" + "|".join(parts)
+    key = "v3|%d|" % int(seconds) + "|".join(parts)
     name = hashlib.md5(key.encode("utf-8")).hexdigest()[:16] + ".wav"
     path = os.path.join(PLAY_DIR, name)
-    if not os.path.exists(path):
+    if os.path.exists(path):
+        try:
+            os.utime(path, None)
+        except OSError:
+            pass
+    else:
         mix, sr = render(items, seconds)
         executor.write_wav(path, mix, sr)
+        _prune_play_cache()
     return name, path
 
 
@@ -726,8 +763,32 @@ def _infer_post_group(tracks):
     return "雨声" if "雨" in name else "自然"
 
 
-# 每个会话的当前状态（演示版：只存一份，够单机用）
-session = {"intent": None, "items": [], "say": ""}
+# 按登录用户或客户端 ID 隔离会话状态，避免多人并发串音与串记忆（最多保留 500 份）
+SESSIONS = {}
+
+
+def _get_session(handler, user=None):
+    if user is None:
+        user = current_user(handler)
+    if user and user.get("id"):
+        key = "u:" + str(user["id"])
+    else:
+        cid = (handler.headers.get("X-Yexi-Client", "") or "").strip()
+        if cid and re.match(r"^[A-Za-z0-9_-]{1,40}$", cid):
+            key = "c:" + cid
+        else:
+            ip = handler.client_address[0] if handler.client_address else "local"
+            key = "ip:" + str(ip)
+    st = SESSIONS.get(key)
+    if st is None:
+        if len(SESSIONS) >= 500:
+            oldest_k = min(SESSIONS, key=lambda k: SESSIONS[k].get("ts", 0))
+            SESSIONS.pop(oldest_k, None)
+        st = {"intent": None, "items": [], "say": "", "last_audio_name": "", "preview_audio_name": "", "ts": time.time()}
+        SESSIONS[key] = st
+    else:
+        st["ts"] = time.time()
+    return st
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -938,17 +999,35 @@ class Handler(BaseHTTPRequestHandler):
                     })
             self.send_json({"recipes": goods})
         elif path == "/api/audio":
-            if not hasattr(self.server, "last_audio"):
-                self.send_json({"error": "还没有音频"}, 404)
+            st = _get_session(self)
+            aname = st.get("last_audio_name") or ""
+            fpath = os.path.join(PLAY_DIR, aname) if aname else ""
+            if fpath and os.path.isfile(fpath):
+                with open(fpath, "rb") as f:
+                    body = f.read()
+                self.send_response(200)
+                self.send_header("Content-Type", "audio/wav")
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
                 return
-            mix, sr = self.server.last_audio
-            self.send_audio(mix, sr)
+            self.send_json({"error": "还没有音频"}, 404)
         elif path == "/api/preview_audio":
-            if not hasattr(self.server, "preview_audio"):
-                self.send_json({"error": "还没有试听音频"}, 404)
+            st = _get_session(self)
+            pname = st.get("preview_audio_name") or ""
+            fpath = os.path.join(PLAY_DIR, pname) if pname else ""
+            if fpath and os.path.isfile(fpath):
+                with open(fpath, "rb") as f:
+                    body = f.read()
+                self.send_response(200)
+                self.send_header("Content-Type", "audio/wav")
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
                 return
-            mix, sr = self.server.preview_audio
-            self.send_audio(mix, sr)
+            self.send_json({"error": "还没有试听音频"}, 404)
         elif path == "/api/asset":
             # 供前端多轨实时混音器直接拉取 CC0 原声素材（只允许库内白名单文件）
             qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
@@ -1012,7 +1091,7 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
         elif path == "/api/play_audio":
-            # 稳定播放文件：按名字取，支持 Range 请求（拖动/循环更稳）
+            # 稳定播放文件：按名字取，真正支持 Range 请求（拖动/循环不重载卡顿）
             qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             name = qs.get("name", [""])[0]
             if not name or "/" in name or "\\" in name or ".." in name:
@@ -1024,11 +1103,47 @@ class Handler(BaseHTTPRequestHandler):
                 return
             with open(fpath, "rb") as f:
                 body = f.read()
+            total = len(body)
+            rng = self.headers.get("Range", "")
+            if rng.startswith("bytes=") and "," not in rng:
+                spec = rng[6:].strip()
+                parts = spec.split("-", 1)
+                if len(parts) == 2:
+                    try:
+                        if parts[0] == "":
+                            suffix = int(parts[1])
+                            start = max(0, total - suffix)
+                            end = total - 1
+                        else:
+                            start = int(parts[0])
+                            end = int(parts[1]) if parts[1] != "" else total - 1
+                        end = min(end, total - 1)
+                        if 0 <= start <= end < total:
+                            chunk = body[start:end + 1]
+                            self.send_response(206)
+                            self.send_header("Content-Type", "audio/wav")
+                            self.send_header("Access-Control-Allow-Origin", "*")
+                            self.send_header("Accept-Ranges", "bytes")
+                            self.send_header("Cache-Control", "public, max-age=86400")
+                            self.send_header("Content-Range", f"bytes {start}-{end}/{total}")
+                            self.send_header("Content-Length", str(len(chunk)))
+                            self.end_headers()
+                            self.wfile.write(chunk)
+                            return
+                        else:
+                            self.send_response(416)
+                            self.send_header("Access-Control-Allow-Origin", "*")
+                            self.send_header("Content-Range", f"bytes */{total}")
+                            self.end_headers()
+                            return
+                    except ValueError:
+                        pass
             self.send_response(200)
             self.send_header("Content-Type", "audio/wav")
             self.send_header("Access-Control-Allow-Origin", "*")
             self.send_header("Accept-Ranges", "bytes")
-            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "public, max-age=86400")
+            self.send_header("Content-Length", str(total))
             self.end_headers()
             self.wfile.write(body)
         else:
@@ -1041,8 +1156,24 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/register":
             data = read_body(self)
-            ok, msg = auth_db.register(data.get("username", ""), data.get("password", ""))
-            self.send_json({"ok": ok, "message": msg}, 200 if ok else 400)
+            ok, msg, code = auth_db.register_with_recovery(data.get("username", ""), data.get("password", ""))
+            self.send_json({"ok": ok, "message": msg, "recovery_code": code}, 200 if ok else 400)
+
+        elif path == "/api/reset_password":
+            data = read_body(self)
+            ok, msg, next_code = auth_db.reset_password_with_recovery(
+                data.get("username", ""),
+                data.get("recovery_code", ""),
+                data.get("new_password", ""),
+            )
+            self.send_json({"ok": ok, "message": msg, "recovery_code": next_code}, 200 if ok else 400)
+
+        elif path == "/api/recovery_code/rotate":
+            user = require_login(self, "生成账号恢复码")
+            if not user:
+                return
+            code = auth_db.rotate_recovery_code(user["id"])
+            self.send_json({"ok": True, "recovery_code": code})
 
         elif path == "/api/login":
             data = read_body(self)
@@ -1202,12 +1333,12 @@ class Handler(BaseHTTPRequestHandler):
                 if fallback_rel:
                     mapped_tracks = [_normalize_track_spec({"rel": fallback_rel, "weight": 0.72})]
 
-            mix, sr = render(mapped_tracks, seconds)
-            self.server.last_audio = (mix, sr)
-
-            session["intent"] = design["intent"]
-            session["items"] = [(t["rel"], t["weight"]) for t in mapped_tracks]
-            session["say"] = design.get("final_prompt") or say
+            aname, _ = play_file(mapped_tracks, seconds)
+            st = _get_session(self)
+            st["last_audio_name"] = aname
+            st["intent"] = design["intent"]
+            st["items"] = [(t["rel"], t["weight"]) for t in mapped_tracks]
+            st["say"] = design.get("final_prompt") or say
 
             resp_tracks = []
             for t in mapped_tracks:
@@ -1235,7 +1366,7 @@ class Handler(BaseHTTPRequestHandler):
                 "tracks": resp_tracks,
                 "followups": design["followups"],
                 "used_profile": used_profile,
-                "audio": "/api/audio",
+                "audio": "/api/play_audio?name=" + aname,
             })
 
         elif path == "/api/generate":
@@ -1261,10 +1392,12 @@ class Handler(BaseHTTPRequestHandler):
 
             intent, source = understanding_brain.understand(say)
             items = executor.pick(intent)
-            session["intent"] = intent
-            session["items"] = items
-            session["say"] = say
-            mix, sr = render(items, seconds)
+            aname, _ = play_file(items, seconds)
+            st = _get_session(self)
+            st["intent"] = intent
+            st["items"] = items
+            st["say"] = say
+            st["last_audio_name"] = aname
 
             self.send_json({
                 "source": source,
@@ -1277,15 +1410,13 @@ class Handler(BaseHTTPRequestHandler):
                 "avoid": intent.get("avoid", []),
                 "items": [{"path": os.path.basename(p), "weight": round(w, 2)}
                           for p, w in items if w > 0],
-                "audio": "/api/audio"
+                "audio": "/api/play_audio?name=" + aname
             })
-            # 把当前音频缓存到内存，供 /api/audio 取
-            self.server.last_audio = (mix, sr)
 
         elif path == "/api/preview":
-            # 社区配方试听：直接给配比（或 post_id），不调 Qwen
+            # 社区配方试听：直接走按内容哈希的独立音频文件，多人并发彻底不串音
             data = read_body(self)
-            seconds = int(data.get("seconds", 20))
+            seconds = max(5, min(60, int(data.get("seconds", 20) or 20)))
             raw_items = data.get("items", [])
             if not raw_items and data.get("post_id"):
                 post = auth_db.get_community_post_raw(str(data.get("post_id")).strip())
@@ -1295,9 +1426,10 @@ class Handler(BaseHTTPRequestHandler):
             if not items:
                 self.send_json({"error": "配方里没有可用素材"}, 400)
                 return
-            mix, sr = render(items, seconds)
-            self.server.preview_audio = (mix, sr)
-            self.send_json({"ok": True, "audio": "/api/preview_audio"})
+            pname, _ = play_file(items, seconds)
+            st = _get_session(self)
+            st["preview_audio_name"] = pname
+            self.send_json({"ok": True, "audio": "/api/play_audio?name=" + pname})
 
         elif path == "/api/play":
             # 场景卡/播放页：按预设配方（或 post_id）直接出声，不调 Qwen、不依赖 key
@@ -1781,15 +1913,16 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/feedback":
             data = read_body(self)
             fb = data.get("feedback", "")
-            seconds = int(data.get("seconds", 30))
-            items = session["items"]
-            intent = session["intent"] or {}
+            seconds = max(5, min(60, int(data.get("seconds", 30) or 30)))
 
-            # 登录用户存自己的库，游客存本机；记忆按人隔离
+            # 登录用户存自己的库，游客存本机；会话与记忆均按人隔离
             user = current_user(self)
+            st = _get_session(self, user)
+            items = st["items"]
+            intent = st["intent"] or {}
             store = memory.DbStore(user["id"]) if user else memory.FileStore()
 
-            say_text = session["say"] or str(data.get("say", ""))
+            say_text = st["say"] or str(data.get("say", ""))
 
             if fb in ("满意", "", "like"):
                 mapped = map_client_items(data.get("items"))
@@ -1809,16 +1942,16 @@ class Handler(BaseHTTPRequestHandler):
             memory.save_bad_case(say_text, fb,
                                  [[p, round(w, 3)] for p, w in items], store)
             new_items, notes = ft.apply_feedback(fb, items)
-            session["items"] = new_items
-            mix, sr = render(new_items, seconds)
-            self.server.last_audio = (mix, sr)
+            st["items"] = new_items
+            aname, _ = play_file(new_items, seconds)
+            st["last_audio_name"] = aname
 
             self.send_json({
                 "ok": True,
                 "notes": notes,
                 "items": [{"path": os.path.basename(p), "weight": round(w, 2)}
                           for p, w in new_items if w > 0],
-                "audio": "/api/audio"
+                "audio": "/api/play_audio?name=" + aname
             })
 
         else:

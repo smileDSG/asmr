@@ -497,16 +497,13 @@
 
 <script src="auth_ui.js"></script>
 <script src="yexi_shell.js"></script>
-<script src="yexi_catalog.js"></script>
-<script src="yexi_mixer.js?v=13"></script>
+<script src="yexi_catalog.js?v=47"></script>
+<script src="yexi_mixer.js?v=14"></script>
 <script>
 var API = YEXI_API;
 var EAR_PROFILE_KEY = "yezi_ear_profile_v1";
 
-// 听觉图鉴是登录用户专属：游客直接引导登录，登录后回本页继续测
-if (yIsGuest()) {
-  location.replace("auth.html?from=ear_test.html&reason=ear_test");
-}
+// 游客也可直接完成听觉图鉴盲听测试（结果存本机，登录后可自动同步云端）
 
 initAuthBar("ear_test.html");
 initYexiTabbar("ear_test.html");

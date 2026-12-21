@@ -864,6 +864,12 @@
 .cw-title { font-family: var(--y-serif); font-size: 13.5px; color: #fbf7ff; letter-spacing: .05em; }
 .cw-meta { font-size: 11.5px; color: var(--y-text-muted); margin-top: 3px; }
 </style>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#0d0919">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="夜息">
+<link rel="apple-touch-icon" href="img/moon-water.jpg">
 </head>
 <body>
 <div class="ambient-stage" id="ambientStage"></div>
@@ -1811,7 +1817,7 @@ function preview(r) {
     .then(function(res) { return res.json(); })
     .then(function(d) {
       if (d.error) { if (msg) msg.textContent = d.error; return; }
-      var audioUrl = usePlayApi ? (API + d.audio) : (API + "/api/preview_audio?t=" + Date.now());
+      var audioUrl = API + (d.audio || ("/api/preview_audio?t=" + Date.now()));
       if (!sharedPreviewAudio) sharedPreviewAudio = new Audio();
       sharedPreviewAudio.src = audioUrl;
       activePreviewAudio = sharedPreviewAudio;

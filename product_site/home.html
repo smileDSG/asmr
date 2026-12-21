@@ -854,7 +854,109 @@ body.lights-out .tabbar { opacity: 0 !important; pointer-events: none; transitio
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; }
   .scene-bg { animation: none; }
 }
+
+/* ===== 柔和共振呼吸引导（吸 4 秒 / 呼 6 秒，不憋气） ===== */
+.orb.b478-in {
+  transform: scale(1.16) !important;
+  box-shadow: 0 0 56px rgba(var(--acc-rgb), 0.56), inset 0 0 24px rgba(255, 244, 224, 0.25) !important;
+  transition: transform 4s cubic-bezier(0.35, 0, 0.25, 1), box-shadow 4s ease !important;
+}
+.orb.b478-out {
+  transform: scale(0.92) !important;
+  box-shadow: 0 0 22px rgba(var(--acc-rgb), 0.22) !important;
+  transition: transform 6s cubic-bezier(0.35, 0, 0.25, 1), box-shadow 6s ease !important;
+}
+.breath.b478-in { transform: scale(1.38); opacity: 0.92; transition: transform 4s cubic-bezier(0.35, 0, 0.25, 1), opacity 4s ease; }
+.breath.b478-out { transform: scale(0.76); opacity: 0.36; transition: transform 6s cubic-bezier(0.35, 0, 0.25, 1), opacity 6s ease; }
+.b478-cue {
+  display: none; margin-top: 14px; font-size: 13.5px; letter-spacing: 0.22em;
+  color: rgba(255, 240, 218, 0.88); min-height: 22px; transition: opacity 0.4s ease;
+}
+.b478-cue.on { display: block; }
+
+/* ===== 把今晚的心事扔进雨里（无框沉浸式情绪消散） ===== */
+.worry-mask {
+  position: fixed; inset: 0; z-index: 60; display: none;
+  align-items: center; justify-content: center; padding: 28px;
+  background: radial-gradient(circle at 50% 46%, rgba(12, 8, 24, 0.56), rgba(5, 3, 10, 0.84));
+  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+}
+.worry-mask.open { display: flex; }
+.worry-card {
+  position: relative; width: 100%; max-width: 520px; padding: 24px 12px;
+  background: transparent; border: none; box-shadow: none; text-align: center;
+  overflow: visible;
+}
+.worry-close {
+  position: fixed; top: 24px; right: 26px; border: none; background: transparent;
+  color: rgba(236, 228, 248, 0.52); font-size: 24px; cursor: pointer; padding: 6px 10px;
+  transition: color 0.3s ease;
+}
+.worry-close:hover { color: #fff; }
+.worry-title {
+  font-family: var(--y-serif, Georgia, serif);
+  font-size: clamp(22px, 4vw, 28px); font-weight: 300; letter-spacing: 0.18em;
+  color: #fbf7ff; margin: 0 0 12px; text-shadow: 0 4px 24px rgba(0, 0, 0, 0.45);
+}
+.worry-sub {
+  font-size: 12.5px; color: rgba(226, 216, 244, 0.55); margin: 0 0 32px;
+  line-height: 1.7; letter-spacing: 0.06em;
+}
+.worry-input {
+  width: 100%; min-height: 54px; resize: none; border: none; border-radius: 0;
+  border-bottom: 1px solid rgba(255, 240, 218, 0.22);
+  background: transparent; color: #fff8ee; padding: 10px 8px 12px;
+  font-size: 18px; line-height: 1.7; font-family: inherit; text-align: center;
+  outline: none; letter-spacing: 0.06em; transition: border-color 0.4s ease;
+}
+.worry-input:focus { border-bottom-color: rgba(233, 183, 131, 0.65); }
+.worry-input::placeholder { color: rgba(226, 216, 244, 0.32); }
+.worry-chips { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; margin: 20px 0 30px; }
+.worry-chip {
+  border: none; border-radius: 999px; padding: 6px 14px; font-size: 12px; letter-spacing: 0.06em;
+  background: rgba(255, 255, 255, 0.045); color: rgba(236, 228, 248, 0.68);
+  cursor: pointer; font-family: inherit; transition: background 0.3s ease, color 0.3s ease;
+}
+.worry-chip:hover { background: rgba(233, 183, 131, 0.16); color: #fff6ea; }
+.worry-submit {
+  display: inline-block; border: 1px solid rgba(233, 183, 131, 0.42);
+  border-radius: 999px; padding: 11px 32px; font-size: 13.5px;
+  letter-spacing: 0.16em; font-weight: 400; cursor: pointer; font-family: inherit;
+  background: rgba(233, 183, 131, 0.14); color: #fff6ea;
+  box-shadow: 0 0 32px rgba(233, 183, 131, 0.14);
+  transition: background 0.35s ease, box-shadow 0.35s ease;
+}
+.worry-submit:hover { background: rgba(233, 183, 131, 0.24); box-shadow: 0 0 40px rgba(233, 183, 131, 0.26); }
+.worry-submit:disabled { opacity: 0.45; cursor: wait; }
+.worry-stage {
+  display: none; min-height: 200px; align-items: center; justify-content: center;
+  flex-direction: column; padding: 18px 8px;
+}
+.worry-stage.show { display: flex; }
+.worry-dissolve-text {
+  font-size: 20px; line-height: 1.9; color: #fff4e2; letter-spacing: 0.12em;
+  max-width: 460px; word-break: break-word; text-shadow: 0 0 22px rgba(233, 183, 131, 0.35);
+}
+.worry-char {
+  display: inline-block;
+  transition: transform 1.7s cubic-bezier(0.22, 1, 0.36, 1), opacity 1.7s ease, filter 1.7s ease;
+}
+.worry-char.gone {
+  opacity: 0;
+  filter: blur(8px);
+}
+.worry-after {
+  margin-top: 16px; font-size: 12.5px; letter-spacing: 0.1em; color: rgba(233, 183, 131, 0.85);
+  opacity: 0; transition: opacity 0.8s ease;
+}
+.worry-after.show { opacity: 1; }
 </style>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#0d0919">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="夜息">
+<link rel="apple-touch-icon" href="img/moon-water.jpg">
 </head>
 <body>
 
@@ -903,8 +1005,12 @@ body.lights-out .tabbar { opacity: 0 !important; pointer-events: none; transitio
       </div>
     </div>
 
+    <div class="b478-cue" id="b478Cue">跟随光晕 · 吸气 4 秒</div>
+
     <div class="hero-tools">
       <button class="text-btn" id="timerBtn"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg><span id="timerLabel">定时</span></button>
+      <button class="text-btn" id="breathGuideBtn"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="3"/></svg><span id="breathGuideLabel">跟呼吸</span></button>
+      <button class="text-btn" id="worryBtn"><svg viewBox="0 0 24 24"><path d="M12 3c-4 5-6 8.2-6 11a6 6 0 0 0 12 0c0-2.8-2-6-6-11z"/></svg><span>扔掉心事</span></button>
       <button class="text-btn" id="lightsBtn"><svg viewBox="0 0 24 24"><path d="M20 13.2A8 8 0 1 1 10.8 4a6.2 6.2 0 0 0 9.2 9.2z"/></svg><span>熄灯</span></button>
     </div>
 
@@ -945,7 +1051,7 @@ body.lights-out .tabbar { opacity: 0 !important; pointer-events: none; transitio
       <div class="cards" id="cards"></div>
       <a class="more-link" href="index.html">去 DIY，叠一层属于自己的声音 →</a>
     </div>
-    <div class="v2-foot">所有声音来自真实 CC0 录音<br>晚安</div>
+    <div class="v2-foot">所有声音来自真实 CC0 录音 · <a href="pricing.html" style="color:rgba(233,183,131,.72);text-decoration:none">会员与商用方案</a><br>晚安</div>
   </section>
 </main>
 
@@ -954,6 +1060,28 @@ body.lights-out .tabbar { opacity: 0 !important; pointer-events: none; transitio
   <div class="breath" id="breath"></div>
   <div class="breath-word" id="breathWord">吸 气</div>
   <div class="veil-meta"><span id="veilName">窗边夜雨</span> · <span id="veilTimer">轻触任意处唤醒</span></div>
+</div>
+
+<!-- 把今晚的心事扔进雨里 -->
+<div class="worry-mask" id="worryModal" role="dialog" aria-modal="true" aria-labelledby="worryTitle">
+  <div class="worry-card">
+    <button type="button" class="worry-close" id="worryCloseBtn" aria-label="关闭">×</button>
+    <div id="worryFormWrap">
+      <h2 class="worry-title" id="worryTitle">把今晚的心事扔进雨里</h2>
+      <p class="worry-sub">写下让你睡不着的事，它会融进夜色里消散（仅在屏幕消散，不保存、不留痕），同时为你铺开一段安稳的声音。</p>
+      <textarea class="worry-input" id="worryInput" maxlength="120" placeholder="比如：今天太累了，脑子停不下来…"></textarea>
+      <div class="worry-chips">
+        <button type="button" class="worry-chip" data-w="脑子停不下来，想彻底放空">脑子停不下来</button>
+        <button type="button" class="worry-chip" data-w="今天好累，想要暖一点的雨声裹住我">今天好累</button>
+        <button type="button" class="worry-chip" data-w="明天有点焦虑，想要很稳没有突变的声音">明天有点焦虑</button>
+      </div>
+      <button type="button" class="worry-submit" id="worrySubmitBtn">交给夜色，融进雨里</button>
+    </div>
+    <div class="worry-stage" id="worryStage">
+      <div class="worry-dissolve-text" id="worryDissolveText"></div>
+      <div class="worry-after" id="worryAfter">心事已经融进夜色里了，今晚交给声音吧…</div>
+    </div>
+  </div>
 </div>
 
 <audio id="sceneAudio" loop preload="none"></audio>
@@ -985,10 +1113,17 @@ var SOUNDS = {
     { path: "雨中低鸣.hq.mp3", name: "暖夜低鸣", desc: "柔和的低频包裹感", img: "img/warm-bedroom.jpg", fx: "bed", acc: "196,138,212" },
     { path: "海浪_黑海.hq.mp3", name: "深沉黑海", desc: "更厚重低沉的夜海潮声", img: "img/moon-water.jpg", fx: "water", acc: "74,111,184" },
     { path: "炉火_壁炉低燃_836535.hq.mp3", name: "壁炉低燃", desc: "暖融融的炉火轻燃声", img: "img/fireplace-night.jpg", fx: "fire", acc: "217,155,102" },
+    { path: "火车_夜行车厢_872228.hq.mp3", name: "夜行火车", desc: "卧铺车厢与铁轨轻晃", img: "img/night-train.jpg", fx: "bed", acc: "126,120,210" },
+    { path: "咖啡馆_静谧角落_403066.hq.mp3", name: "静谧咖啡馆", desc: "低语柔暖的深夜自习角落", img: "img/quiet-cafe.jpg", fx: "bed", acc: "201,151,104" },
+    { path: "底噪_深沉褐噪_829848.hq.mp3", name: "深沉褐噪音", desc: "极柔极暖的低频遮噪毯", img: "img/brown-noise.jpg", fx: "bed", acc: "108,99,181" },
+    { path: "冥想_柔缓低频_856225.hq.mp3", name: "柔缓冥想低频", desc: "慢波共振，配呼吸极易放空", img: "img/meditation-drone.jpg", fx: "bed", acc: "156,130,232" },
     { path: "帐篷雨_小帐篷大雨_592996.hq.mp3", name: "帐篷大雨", desc: "躲在小帐篷里听雨落", img: "img/calm-forest.jpg", fx: "rain", acc: "127,140,224" },
     { path: "微风_麦田柔风_447810.hq.mp3", name: "麦田柔风", desc: "均匀平稳的风拂麦浪", img: "img/wheat-sunset.jpg", fx: "wind", acc: "200,170,110" }
   ],
   asmr: [
+    { path: "猫咪_温柔呼噜_621006.hq.mp3", name: "猫咪呼噜", desc: "窝在身旁轻柔平稳的呼噜声", img: "img/cat-purr.jpg", fx: "asmr", acc: "229,178,127" },
+    { path: "时钟_温暖滴答_256544.hq.mp3", name: "书桌小钟表", desc: "清晰安稳的桌面小钟表滴答", img: "img/desk-clock.jpg", fx: "asmr", acc: "214,169,114" },
+    { path: "冬夜_踩雪漫步_420555.hq.mp3", name: "冬夜踩雪", desc: "松软积雪上的轻缓脚步声", img: "img/winter-snow.jpg", fx: "asmr", acc: "138,168,230" },
     { path: "ASMR_翻书单人_360781.hq.mp3", name: "轻柔翻书", desc: "安静翻过纸页的沙沙声", img: "img/notebook-desk.jpg", fx: "asmr", acc: "201,168,130" },
     { path: "ASMR_铅笔写字柔_336381.hq.mp3", name: "铅笔写字", desc: "笔尖轻划纸面的温柔节奏", img: "img/asmr-pencil.jpg", fx: "asmr", acc: "212,176,132" },
     { path: "ASMR_采耳_690078.hq.mp3", name: "采耳轻触", desc: "贴近耳畔的细微触感", img: "img/asmr-earpick.jpg", fx: "asmr", acc: "186,162,218" },
@@ -1022,7 +1157,6 @@ document.getElementById("heroTitle").innerHTML = COPY.t.split("，").map(functio
 document.getElementById("heroSub").textContent = COPY.s;
 
 document.getElementById("testBtn").onclick = function() {
-  if (yNeedLogin("开启听觉图鉴", "ear_test.html")) return;
   location.href = "ear_test.html";
 };
 (function() {
@@ -1087,25 +1221,113 @@ var baseVol = 1, duck = 1;
 function applyVol() { sceneAudio.volume = Math.max(0, Math.min(1, baseVol * duck)); }
 
 /* =========================================================
-   推荐队列（已盲听定稿：3 段主选 + 4 段备选池）
+   推荐队列（8 段风格跨度精选轮换 + 3 段备选池）
    ========================================================= */
-var QUEUE_KEY = "yexi_queue_state_v1";
+var QUEUE_KEY = "yexi_queue_state_v2";
 var QUEUE_POOL = [
   {
     id: "q_city_rain",
     name: "窗边夜雨",
     desc: "暖厚平稳 · 城市夜雨",
     img: "img/hero-soft-night.jpg",
+    hero: "img/hero-soft-night.jpg",
     fx: "rain",
     acc: "120,130,220",
     scene: "rain",
     tracks: [{ path: "母带_城市夜雨_CC0.mp3", weight: 1.0, pan: 0.0 }]
   },
   {
+    id: "q_night_train",
+    name: "雨夜绿皮车",
+    desc: "卧铺轻晃 · 窗外柔和夜雨",
+    img: "img/night-train.jpg",
+    hero: "img/night-train.jpg",
+    fx: "rain",
+    acc: "126,120,210",
+    scene: "rain",
+    tracks: [
+      { path: "火车_夜行车厢_872228.hq.mp3", weight: 0.68, pan: 0.0 },
+      { path: "柔和雨.hq.mp3", weight: 0.52, pan: -0.22 }
+    ]
+  },
+  {
+    id: "q_cat_hearth",
+    name: "暖炉猫窝",
+    desc: "温暖壁炉 · 身旁轻柔猫咪呼噜",
+    img: "img/cat-purr.jpg",
+    hero: "img/cat-purr.jpg",
+    fx: "fire",
+    acc: "229,178,127",
+    scene: "fire",
+    tracks: [
+      { path: "炉火_壁炉低燃_836535.hq.mp3", weight: 0.65, pan: 0.22 },
+      { path: "猫咪_温柔呼噜_621006.hq.mp3", weight: 0.55, pan: -0.18 }
+    ]
+  },
+  {
+    id: "q_lake_waves",
+    name: "湖海柔浪",
+    desc: "轻柔拍岸 · 宽阔平稳水声",
+    img: "img/ocean-waves.jpg",
+    hero: "img/ocean-waves.jpg",
+    fx: "water",
+    acc: "88,137,214",
+    scene: "ocean",
+    tracks: [{ path: "海浪_湖海柔浪_451532.hq.mp3", weight: 1.0, pan: 0.0 }]
+  },
+  {
+    id: "q_quiet_cafe",
+    name: "深夜咖啡自习",
+    desc: "静谧角落 · 桌边小钟表轻缓滴答",
+    img: "img/quiet-cafe.jpg",
+    hero: "img/quiet-cafe.jpg",
+    fx: "bed",
+    acc: "201,151,104",
+    scene: "asmr",
+    tracks: [
+      { path: "咖啡馆_静谧角落_403066.hq.mp3", weight: 0.68, pan: 0.0 },
+      { path: "时钟_温暖滴答_256544.hq.mp3", weight: 0.36, pan: 0.25 }
+    ]
+  },
+  {
+    id: "q_forest_wind",
+    name: "松林风涛",
+    desc: "林海涌动 · 纯净空气流动",
+    img: "img/dark-forest-lake.jpg",
+    hero: "img/dark-forest-lake.jpg",
+    fx: "wind",
+    acc: "95,168,150",
+    scene: "wind",
+    tracks: [{ path: "林风_树林波浪风_637989.hq.mp3", weight: 1.0, pan: 0.0 }]
+  },
+  {
+    id: "q_brown_noise",
+    name: "深沉褐噪音",
+    desc: "极柔极暖 · 纯低频色噪毯子",
+    img: "img/brown-noise.jpg",
+    hero: "img/brown-noise.jpg",
+    fx: "bed",
+    acc: "108,99,181",
+    scene: "rain",
+    tracks: [{ path: "底噪_深沉褐噪_829848.hq.mp3", weight: 1.0, pan: 0.0 }]
+  },
+  {
+    id: "q_hearth_fire",
+    name: "壁炉低燃",
+    desc: "温暖室内 · 木柴平稳低燃",
+    img: "img/fireplace-night.jpg",
+    hero: "img/fireplace-night.jpg",
+    fx: "fire",
+    acc: "217,155,102",
+    scene: "fire",
+    tracks: [{ path: "炉火_壁炉低燃_836535.hq.mp3", weight: 1.0, pan: 0.0 }]
+  },
+  {
     id: "q_rural_breeze",
     name: "檐下小雨微风",
     desc: "轻柔疏落 · 小雨配微风",
     img: "img/moon-water.jpg",
+    hero: "img/moon-water.jpg",
     fx: "rain",
     acc: "127,140,224",
     scene: "rain",
@@ -1115,40 +1337,11 @@ var QUEUE_POOL = [
     ]
   },
   {
-    id: "q_hearth_fire",
-    name: "壁炉低燃",
-    desc: "温暖室内 · 木柴平稳低燃",
-    img: "img/fireplace-night.jpg",
-    fx: "fire",
-    acc: "217,155,102",
-    scene: "fire",
-    tracks: [{ path: "炉火_壁炉低燃_836535.hq.mp3", weight: 1.0, pan: 0.0 }]
-  },
-  {
-    id: "q_lake_waves",
-    name: "湖海柔浪",
-    desc: "轻柔拍岸 · 宽阔平稳水声",
-    img: "img/ocean-waves.jpg",
-    fx: "water",
-    acc: "88,137,214",
-    scene: "ocean",
-    tracks: [{ path: "海浪_湖海柔浪_451532.hq.mp3", weight: 1.0, pan: 0.0 }]
-  },
-  {
-    id: "q_forest_wind",
-    name: "松林风涛",
-    desc: "林海涌动 · 纯净空气流动",
-    img: "img/dark-forest-lake.jpg",
-    fx: "wind",
-    acc: "95,168,150",
-    scene: "wind",
-    tracks: [{ path: "林风_树林波浪风_637989.hq.mp3", weight: 1.0, pan: 0.0 }]
-  },
-  {
     id: "q_gentle_river",
     name: "柔和河水",
     desc: "缓流不刺耳 · 绵长水声",
     img: "img/forest-stream.jpg",
+    hero: "img/forest-stream.jpg",
     fx: "water",
     acc: "89,165,199",
     scene: "stream",
@@ -1159,14 +1352,18 @@ var QUEUE_POOL = [
     name: "麦套轻扫",
     desc: "近场温柔 · 绵密轻扫触感",
     img: "img/warm-bedroom.jpg",
+    hero: "img/warm-bedroom.jpg",
     fx: "asmr",
     acc: "186,162,218",
     scene: "asmr",
     tracks: [{ path: "ASMR_麦套轻扫抓挠_803595.hq.mp3", weight: 1.0, pan: 0.0 }]
   }
 ];
-var DEFAULT_ACTIVE_IDS = ["q_city_rain", "q_rural_breeze", "q_hearth_fire"];
-var BACKUP_IDS = ["q_lake_waves", "q_forest_wind", "q_gentle_river", "q_mic_foam"];
+var DEFAULT_ACTIVE_IDS = [
+  "q_city_rain", "q_night_train", "q_cat_hearth", "q_lake_waves",
+  "q_quiet_cafe", "q_forest_wind", "q_brown_noise", "q_hearth_fire"
+];
+var BACKUP_IDS = ["q_rural_breeze", "q_gentle_river", "q_mic_foam"];
 
 function findQueueItem(id) {
   for (var i = 0; i < QUEUE_POOL.length; i++) {
@@ -1196,7 +1393,13 @@ function normalizeQueueState(raw) {
       }
     }
   }
-  if (active.length === 0) active = DEFAULT_ACTIVE_IDS.slice();
+  if (active.length === 0) {
+    active = DEFAULT_ACTIVE_IDS.slice();
+  } else if (active.length < DEFAULT_ACTIVE_IDS.length) {
+    for (var di = 0; di < DEFAULT_ACTIVE_IDS.length; di++) {
+      if (active.indexOf(DEFAULT_ACTIVE_IDS[di]) === -1) active.push(DEFAULT_ACTIVE_IDS[di]);
+    }
+  }
   return {
     last_good_id: findQueueItem(st.last_good_id) ? st.last_good_id : "",
     active_ids: active,
@@ -1288,6 +1491,18 @@ function render() {
   FX.playing = playing;
   syncLikeButton();
   syncCards();
+  if (typeof yUpdateMediaSession === "function") {
+    yUpdateMediaSession({
+      title: selected.name || "夜息",
+      artist: "夜息 · 真实自然录音",
+      img: heroOf(selected),
+      playing: playing,
+      onPlay: function() { if (!isPlaying()) playScene(selected); },
+      onPause: function() { if (isPlaying()) sceneAudio.pause(); },
+      onNext: function() { swapToNext(); },
+      onPrev: function() { swapToNext(); }
+    });
+  }
 }
 
 function selectScene(s) {
@@ -1353,8 +1568,11 @@ function playScene(s, forceRestart) {
   document.getElementById("nowMeta").textContent = "正在慢慢铺开…";
   render();
 
-  var tracks = s.tracks ? s.tracks : [{ path: s.path, weight: 1.0 }];
-  yPost("/api/play", { items: tracks, title: s.name })
+  var tracks = s.tracks ? s.tracks : (s.path ? [{ path: s.path, weight: 1.0 }] : []);
+  var playBody = (s.usePostId && s.postId)
+    ? { post_id: s.postId, title: s.name }
+    : { items: tracks, title: s.name };
+  yPost("/api/play", playBody)
     .then(function(r) { return r.json(); })
     .then(function(d) {
       if (d.error) { document.getElementById("nowMeta").textContent = d.error; return; }
@@ -1368,6 +1586,10 @@ function playScene(s, forceRestart) {
         try {
           sessionStorage.setItem("yezi_play", JSON.stringify({ title: s.name, audio: d.audio, items: d.items || tracks }));
         } catch (e) {}
+      }).catch(function() {
+        // 浏览器限制跨页自动播放时，把音频备好，轻点中间播放球即可秒播
+        document.getElementById("nowMeta").textContent = "已为你备好 · 轻点中间圆球开始播放";
+        render();
       });
     })
     .catch(function() {
@@ -1477,6 +1699,29 @@ document.getElementById("scrollHint").onclick = function() {
   pickToggle.textContent = "收起全部声库 ▴";
 };
 
+var externalHomeScene = null;
+try {
+  var rawHomePlay = sessionStorage.getItem("yezi_home_play");
+  if (rawHomePlay) {
+    sessionStorage.removeItem("yezi_home_play");
+    var parsedHome = JSON.parse(rawHomePlay);
+    if (parsedHome && parsedHome.name && ((parsedHome.tracks && parsedHome.tracks.length) || parsedHome.postId)) {
+      externalHomeScene = {
+        id: "",
+        name: parsedHome.name,
+        desc: parsedHome.sub || "",
+        tracks: parsedHome.tracks || [],
+        postId: parsedHome.postId || "",
+        usePostId: !!parsedHome.usePostId,
+        hero: parsedHome.img || DEFAULT_HERO,
+        acc: parsedHome.acc || "142,116,232",
+        fx: parsedHome.fx || "rain",
+        scene: "rain"
+      };
+    }
+  }
+} catch (e) {}
+
 /* ---------- 登录后同步服务端队列状态（游客仅存本机） ---------- */
 yGet("/api/queue_state").then(function(r) { return r.json(); }).then(function(d) {
   if (!d || !d.logged_in) return;
@@ -1486,7 +1731,7 @@ yGet("/api/queue_state").then(function(r) { return r.json(); }).then(function(d)
   if (hasRemote) {
     queueState = normalizeQueueState(remote);
     try { localStorage.setItem(QUEUE_KEY, JSON.stringify(queueState)); } catch (e) {}
-    if (!isPlaying() && !loadedKey) {
+    if (!externalHomeScene && !isPlaying() && !loadedKey) {
       selected = getInitialSelected();
       selectScene(selected);
       render();
@@ -1637,24 +1882,186 @@ timerBtn.onclick = function() {
   timerId = setInterval(tick, 1000);
 };
 
-/* ---------- 熄灯 + 呼吸引导（吸 4 秒 / 呼 6 秒） ---------- */
+/* ---------- 柔和共振呼吸引导（吸 4 秒 / 呼 6 秒，不憋气） ---------- */
 var breathTimer = null;
-function breathe(phaseIn) {
-  var b = document.getElementById("breath"), w = document.getElementById("breathWord");
-  b.className = "breath " + (phaseIn ? "in" : "out");
-  w.style.opacity = 0;
-  setTimeout(function() { w.textContent = phaseIn ? "吸 气" : "呼 气"; w.style.opacity = 1; }, 500);
-  breathTimer = setTimeout(function() { breathe(!phaseIn); }, phaseIn ? 4000 : 6000);
+var breathTickId = null;
+var breath478On = false;
+var B478_PHASES = [
+  { cls: "b478-in", label: "吸 气", hint: "慢慢吸气", sec: 4 },
+  { cls: "b478-out", label: "呼 气", hint: "缓缓呼出", sec: 6 }
+];
+
+function clearBreathLoops() {
+  if (breathTimer) { clearTimeout(breathTimer); breathTimer = null; }
+  if (breathTickId) { clearInterval(breathTickId); breathTickId = null; }
+  var orb = document.getElementById("playBtn");
+  if (orb) orb.classList.remove("b478-in", "b478-hold", "b478-out");
+  var b = document.getElementById("breath");
+  if (b) b.className = "breath";
 }
+
+function runBreath478(phaseIdx) {
+  clearBreathLoops();
+  var p = B478_PHASES[phaseIdx % B478_PHASES.length];
+  var orb = document.getElementById("playBtn");
+  var b = document.getElementById("breath");
+  var w = document.getElementById("breathWord");
+  var cue = document.getElementById("b478Cue");
+  var lightsOn = document.body.classList.contains("lights-out");
+
+  if (breath478On && orb) {
+    orb.classList.add(p.cls);
+  }
+  if (lightsOn && b) {
+    b.className = "breath " + p.cls;
+  }
+
+  var rem = p.sec;
+  function paintSec() {
+    if (cue && breath478On) cue.textContent = p.hint + " · " + rem + " 秒";
+    if (w && lightsOn) { w.textContent = p.label + " · " + rem; w.style.opacity = 1; }
+  }
+  paintSec();
+  breathTickId = setInterval(function() {
+    rem = Math.max(1, rem - 1);
+    paintSec();
+  }, 1000);
+
+  breathTimer = setTimeout(function() {
+    if (breath478On || document.body.classList.contains("lights-out")) {
+      runBreath478((phaseIdx + 1) % B478_PHASES.length);
+    }
+  }, p.sec * 1000);
+}
+
+var breathGuideBtn = document.getElementById("breathGuideBtn");
+var b478Cue = document.getElementById("b478Cue");
+if (breathGuideBtn) {
+  breathGuideBtn.onclick = function() {
+    breath478On = !breath478On;
+    breathGuideBtn.classList.toggle("on", breath478On);
+    document.getElementById("breathGuideLabel").textContent = breath478On ? "呼吸中" : "跟呼吸";
+    if (b478Cue) b478Cue.classList.toggle("on", breath478On);
+    if (breath478On) {
+      if (!isPlaying()) playScene(selected);
+      runBreath478(0);
+    } else if (!document.body.classList.contains("lights-out")) {
+      clearBreathLoops();
+    }
+  };
+}
+
 document.getElementById("lightsBtn").onclick = function() {
   if (!isPlaying()) playScene(selected);
   document.body.classList.add("lights-out");
-  clearTimeout(breathTimer);
-  setTimeout(function() { breathe(true); }, 600);
+  clearBreathLoops();
+  setTimeout(function() { runBreath478(0); }, 350);
 };
 document.getElementById("veil").onclick = function() {
   document.body.classList.remove("lights-out");
-  clearTimeout(breathTimer);
+  if (!breath478On) clearBreathLoops();
+};
+
+/* ---------- 把今晚的心事扔进雨里（情绪消散仪式） ---------- */
+var worryModal = document.getElementById("worryModal");
+var worryFormWrap = document.getElementById("worryFormWrap");
+var worryStage = document.getElementById("worryStage");
+var worryInput = document.getElementById("worryInput");
+var worrySubmitBtn = document.getElementById("worrySubmitBtn");
+var worryDissolveText = document.getElementById("worryDissolveText");
+var worryAfter = document.getElementById("worryAfter");
+
+function openWorryModal() {
+  worryFormWrap.style.display = "block";
+  worryStage.classList.remove("show");
+  worryAfter.classList.remove("show");
+  worrySubmitBtn.disabled = false;
+  worryInput.value = "";
+  worryModal.classList.add("open");
+  setTimeout(function() { worryInput.focus(); }, 120);
+}
+function closeWorryModal() {
+  worryModal.classList.remove("open");
+}
+document.getElementById("worryBtn").onclick = openWorryModal;
+document.getElementById("worryCloseBtn").onclick = closeWorryModal;
+worryModal.onclick = function(e) {
+  if (e.target === worryModal) closeWorryModal();
+};
+var wChips = document.querySelectorAll(".worry-chip");
+for (var wi = 0; wi < wChips.length; wi++) {
+  wChips[wi].onclick = function() {
+    worryInput.value = this.getAttribute("data-w") || "";
+    worryInput.focus();
+  };
+}
+worrySubmitBtn.onclick = function() {
+  var text = (worryInput.value || "").trim();
+  if (!text) {
+    worryInput.focus();
+    return;
+  }
+  worrySubmitBtn.disabled = true;
+  worryFormWrap.style.display = "none";
+  worryStage.classList.add("show");
+  worryAfter.classList.remove("show");
+
+  // 把心事拆成微光字粒，缓缓飘散融化在雨夜里
+  worryDissolveText.innerHTML = "";
+  var chars = Array.from ? Array.from(text) : text.split("");
+  var spans = [];
+  for (var ci = 0; ci < chars.length; ci++) {
+    var sp = document.createElement("span");
+    sp.className = "worry-char";
+    sp.textContent = chars[ci] === " " ? "\u00a0" : chars[ci];
+    worryDissolveText.appendChild(sp);
+    spans.push(sp);
+  }
+  setTimeout(function() {
+    for (var si = 0; si < spans.length; si++) {
+      (function(el, idx) {
+        var dx = (Math.random() - 0.5) * 90;
+        var dy = -36 - Math.random() * 68;
+        var rot = (Math.random() - 0.5) * 32;
+        setTimeout(function() {
+          el.style.transform = "translate(" + dx.toFixed(1) + "px," + dy.toFixed(1) + "px) rotate(" + rot.toFixed(1) + "deg) scale(0.65)";
+          el.classList.add("gone");
+        }, idx * 28);
+      })(spans[si], si);
+    }
+  }, 160);
+
+  // 同时悄悄为这段心事配一段最稳、最暖的声音（绝不保存心事原文）
+  var targetScene = QUEUE_POOL[0];
+  if (text.indexOf("猫") >= 0 || text.indexOf("呼噜") >= 0) {
+    targetScene = findSound("猫咪_温柔呼噜_621006.hq.mp3") || QUEUE_POOL[0];
+  } else if (text.indexOf("火车") >= 0 || text.indexOf("卧铺") >= 0) {
+    targetScene = findSound("火车_夜行车厢_872228.hq.mp3") || QUEUE_POOL[0];
+  } else if (text.indexOf("咖啡") >= 0 || text.indexOf("自习") >= 0) {
+    targetScene = findSound("咖啡馆_静谧角落_403066.hq.mp3") || QUEUE_POOL[0];
+  } else if (text.indexOf("雪") >= 0) {
+    targetScene = findSound("冬夜_踩雪漫步_420555.hq.mp3") || QUEUE_POOL[0];
+  } else if (text.indexOf("钟") >= 0 || text.indexOf("表") >= 0) {
+    targetScene = findSound("时钟_温暖滴答_256544.hq.mp3") || QUEUE_POOL[0];
+  } else if (text.indexOf("冥想") >= 0 || text.indexOf("颂钵") >= 0) {
+    targetScene = findSound("冥想_柔缓低频_856225.hq.mp3") || QUEUE_POOL[0];
+  } else if (text.indexOf("海") >= 0) {
+    targetScene = findQueueItem("q_lake") || QUEUE_POOL[0];
+  } else if (text.indexOf("火") >= 0 || text.indexOf("冷") >= 0) {
+    targetScene = findQueueItem("q_fire") || QUEUE_POOL[0];
+  } else if (text.indexOf("吵") >= 0 || text.indexOf("焦虑") >= 0) {
+    targetScene = findQueueItem("q_rural") || QUEUE_POOL[0];
+  }
+
+  setTimeout(function() {
+    worryAfter.textContent = "心事已经融进雨夜了，今晚交给「" + targetScene.name + "」吧…";
+    worryAfter.classList.add("show");
+    playScene(targetScene, true);
+  }, 1150);
+
+  setTimeout(function() {
+    closeWorryModal();
+  }, 2900);
 };
 
 /* ---------- 滚动：场景下沉 ---------- */
@@ -1934,6 +2341,9 @@ render();
 onScroll();
 requestAnimationFrame(FX.loop);
 if (FX.reduced) { FX.inten = 0.6; FX.draw(1); }
+if (externalHomeScene) {
+  playScene(externalHomeScene, true);
+}
 </script>
 </body>
 </html>

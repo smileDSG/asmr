@@ -801,6 +801,12 @@
     pointer-events: none;
   }
 </style>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#0d0919">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="夜息">
+<link rel="apple-touch-icon" href="img/moon-water.jpg">
 </head>
 <body>
 <div class="ambient-stage" id="ambientStage"></div>
@@ -889,8 +895,8 @@
 
 <script src="auth_ui.js?v=12"></script>
 <script src="yexi_shell.js?v=12"></script>
-<script src="yexi_catalog.js?v=12"></script>
-<script src="yexi_mixer.js?v=13"></script>
+<script src="yexi_catalog.js?v=47"></script>
+<script src="yexi_mixer.js?v=14"></script>
 <script>
 var API = YEXI_API;
 initAuthBar("agent.html");
@@ -1892,12 +1898,7 @@ function openFullPlayer(ver) {
     });
 }
 
-// 听觉图鉴是登录用户专属：游客点这个链接先引导登录
-document.getElementById("earBadgeLink").addEventListener("click", function(e) {
-  if (yNeedLogin("开启听觉图鉴", "ear_test.html")) {
-    e.preventDefault();
-  }
-});
+// 游客也可直接进入听觉图鉴（结果先存本机，登录后自动迁移）
 
 // ===== 耳朵档案与记忆 =====
 function applyEarProfileUI(prof, goodCount) {

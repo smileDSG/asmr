@@ -128,6 +128,41 @@
   .submit:disabled { opacity: .5; cursor: wait; }
   .msg { font-size: 12px; color: var(--y-warm); min-height: 18px; margin: -4px 0 10px; line-height: 1.6; }
   .tip { font-size: 12px; color: var(--y-text-muted); line-height: 1.85; margin: 18px 0 0; text-align: center; }
+  .forgot-row { text-align: right; margin: -8px 0 14px; }
+  .forgot-link {
+    border: none; background: transparent; padding: 0; font-family: inherit;
+    font-size: 12px; color: rgba(var(--y-warm-rgb), 0.82); cursor: pointer;
+    letter-spacing: 0.05em; transition: color 0.3s ease;
+  }
+  .forgot-link:hover { color: #fff6ea; }
+  .hide { display: none !important; }
+  .rec-panel { text-align: center; }
+  .rec-title { font-size: 16px; color: #fff7eb; margin: 0 0 10px; letter-spacing: 0.08em; }
+  .rec-warn {
+    text-align: left; font-size: 12px; color: #ffdca8; line-height: 1.7;
+    background: rgba(234, 180, 100, 0.13); border: 1px solid rgba(234, 180, 100, 0.36);
+    border-radius: 12px; padding: 10px 12px; margin: 0 0 14px;
+  }
+  .rec-code-box {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 22px; letter-spacing: 0.16em; color: #fff6e8;
+    background: rgba(5, 3, 10, 0.72); border: 1px solid rgba(var(--y-warm-rgb), 0.45);
+    border-radius: 14px; padding: 16px 12px; margin: 0 0 12px; user-select: all;
+  }
+  .rec-tools { display: flex; gap: 10px; margin-bottom: 12px; }
+  .rec-copy {
+    flex: 1; border: 1px solid rgba(var(--y-warm-rgb), 0.4); background: rgba(var(--y-warm-rgb), 0.14);
+    color: #fff6ea; border-radius: 999px; padding: 10px 12px; font-size: 13px; cursor: pointer; font-family: inherit;
+    transition: background 0.25s ease;
+  }
+  .rec-copy:hover { background: rgba(var(--y-warm-rgb), 0.24); }
+  .rec-check {
+    display: flex; align-items: flex-start; gap: 8px; text-align: left;
+    font-size: 12px; color: var(--y-text-sub); line-height: 1.5; margin: 4px 0 14px; cursor: pointer;
+  }
+  .rec-check input { width: auto; margin: 2px 0 0; accent-color: #e4b682; cursor: pointer; }
+  .rec-go { width: 100%; margin-top: 0; }
+  .rec-go:disabled { opacity: 0.42; cursor: not-allowed; filter: none; }
   .foot { text-align: center; color: rgba(226, 216, 244, 0.32); font-size: 11px; letter-spacing: 0.1em; margin-top: 26px; line-height: 1.9; }
   @media(max-width:380px){ .head h1 { font-size: 22px; } }
 </style>
@@ -144,24 +179,51 @@
   </div>
 
   <div class="card">
-    <div class="switch">
-      <button id="tabLogin" class="on">登录</button>
-      <button id="tabReg">注册</button>
+    <div id="formPanel">
+      <div class="switch" id="modeSwitch">
+        <button id="tabLogin" class="on">登录</button>
+        <button id="tabReg">注册</button>
+      </div>
+
+      <label for="username">用户名</label>
+      <input id="username" type="text" autocomplete="username" placeholder="2-32 位，字母数字下划线">
+
+      <div id="recCodeField" class="hide">
+        <label for="recoveryCode">账号恢复码</label>
+        <input id="recoveryCode" type="text" autocomplete="off" placeholder="例如 YX-7K3M-9P2V（不区分大小写）">
+      </div>
+
+      <label for="password" id="passwordLabel">密码</label>
+      <input id="password" type="password" autocomplete="current-password" placeholder="至少 8 位">
+
+      <div class="forgot-row" id="forgotRow">
+        <button type="button" class="forgot-link" id="forgotBtn">忘记密码？用恢复码重置</button>
+      </div>
+
+      <div class="msg" id="msg"></div>
+      <button class="submit" id="submitBtn">登录</button>
+
+      <p class="tip" id="tip">没有账号？点上面的「注册」<br>现在的声音不用登录也能听</p>
     </div>
 
-    <label for="username">用户名</label>
-    <input id="username" type="text" autocomplete="username" placeholder="2-32 位，字母数字下划线">
-
-    <label for="password">密码</label>
-    <input id="password" type="password" autocomplete="current-password" placeholder="至少 8 位">
-
-    <div class="msg" id="msg"></div>
-    <button class="submit" id="submitBtn">登录</button>
-
-    <p class="tip" id="tip">没有账号？点上面的「注册」<br>现在的声音不用登录也能听</p>
+    <div id="recPanel" class="rec-panel hide">
+      <div class="rec-title" id="recTitle">请妥善保存你的专属恢复码</div>
+      <div class="rec-warn" id="recDesc">⚠ 重要：这是找回密码的唯一凭证，<b>只会显示这一次，离开后无法再查看</b>。请立刻复制或下载存到备忘录里，弄丢就找不回账号了。</div>
+      <div class="rec-code-box" id="recCodeText">YX-0000-0000</div>
+      <div class="rec-tools">
+        <button type="button" class="rec-copy" id="recCopyBtn">复制恢复码</button>
+        <button type="button" class="rec-copy" id="recDownBtn">下载 .txt 备份</button>
+      </div>
+      <div class="msg" id="recCopyMsg"></div>
+      <label class="rec-check" for="recSavedCheck">
+        <input type="checkbox" id="recSavedCheck">
+        <span>我已复制或下载保存好这串恢复码，知晓关闭后无法再次查看</span>
+      </label>
+      <button type="button" class="submit rec-go" id="recContinueBtn" disabled>继续进入</button>
+    </div>
   </div>
 
-  <div class="foot">只存用户名和加密后的密码 · 不存明文<br>忘记密码功能还在做，先别用常用密码</div>
+  <div class="foot">只存用户名、加密密码与恢复码哈希 · 不存明文<br>忘记密码可用恢复码自助重置</div>
 </div>
 
 <script src="auth_ui.js"></script>
@@ -171,20 +233,18 @@ initAmbientStage("img/night-lake-stars.jpg", "#e9b783");
 var mode = "login";
 var msg = document.getElementById("msg");
 var submitBtn = document.getElementById("submitBtn");
+var pendingContinueFn = null;
 
 // 登录后回到来源页，只允许本站页面名，防止跳到别的网站
 var from = new URLSearchParams(location.search).get("from") || "home.html";
 if (!/^[A-Za-z0-9_-]+\.html$/.test(from)) from = "home.html";
 document.getElementById("backLink").href = from;
-// 从门闸点「先不登录」= 选游客，写个标记，别再弹门闸
 document.getElementById("backLink").onclick = function() {
   try { localStorage.setItem("yezi_guest", "1"); } catch (e) {}
-  // 从听觉图鉴来的，别退回测试页（那里会再弹登录，成死循环）
   if (new URLSearchParams(location.search).get("reason") === "ear_test") {
     document.getElementById("backLink").href = "home.html";
   }
 };
-// 从听觉图鉴跳来登录的，把话说清楚
 if (new URLSearchParams(location.search).get("reason") === "ear_test") {
   document.getElementById("sub").textContent = "登录后就能生成你的专属听觉图鉴，结果会存进账号";
 }
@@ -195,23 +255,106 @@ function showMsg(text) {
 
 function setMode(next) {
   mode = next;
+  document.getElementById("formPanel").classList.remove("hide");
+  document.getElementById("recPanel").classList.add("hide");
+
   var isLogin = mode === "login";
+  var isReg = mode === "reg";
+  var isReset = mode === "reset";
+
   document.getElementById("tabLogin").className = isLogin ? "on" : "";
-  document.getElementById("tabReg").className = isLogin ? "" : "on";
-  document.getElementById("title").textContent = isLogin ? "欢迎回来" : "开始自己的耳朵档案";
-  document.getElementById("sub").textContent = isLogin ?
-    "登录后，你的耳朵档案会跟着账号走" : "存下你喜欢的声音，下次不用重新找";
-  document.getElementById("tip").innerHTML = isLogin ?
-    '没有账号？点上面的「注册」<br>现在的声音不用登录也能听' :
-    '已经有账号？点上面的「登录」<br>注册后会自动帮你登录';
-  submitBtn.textContent = isLogin ? "登录" : "注册并登录";
-  document.getElementById("password").autocomplete =
-    isLogin ? "current-password" : "new-password";
+  document.getElementById("tabReg").className = isReg ? "on" : "";
+  document.getElementById("recCodeField").classList.toggle("hide", !isReset);
+  document.getElementById("forgotRow").classList.toggle("hide", !isLogin);
+  document.getElementById("passwordLabel").textContent = isReset ? "新密码" : "密码";
+
+  if (isLogin) {
+    document.getElementById("title").textContent = "欢迎回来";
+    document.getElementById("sub").textContent = "登录后，你的耳朵档案会跟着账号走";
+    document.getElementById("tip").innerHTML = '没有账号？点上面的「注册」<br>现在的声音不用登录也能听';
+    submitBtn.textContent = "登录";
+    document.getElementById("password").autocomplete = "current-password";
+  } else if (isReg) {
+    document.getElementById("title").textContent = "开始自己的耳朵档案";
+    document.getElementById("sub").textContent = "注册后会自动生成一次性恢复码，忘密可找回";
+    document.getElementById("tip").innerHTML = '已经有账号？点上面的「登录」<br>注册后会给你一串恢复码，记得保存';
+    submitBtn.textContent = "注册并获取恢复码";
+    document.getElementById("password").autocomplete = "new-password";
+  } else {
+    document.getElementById("title").textContent = "用恢复码重置密码";
+    document.getElementById("sub").textContent = "验证通过后会立刻设置新密码并换发新恢复码";
+    document.getElementById("tip").innerHTML = '想起来密码了？点上面的「登录」';
+    submitBtn.textContent = "重置密码";
+    document.getElementById("password").autocomplete = "new-password";
+  }
   showMsg("");
 }
 
+var pendingRecUser = "";
+
+function showRecoveryPanel(title, desc, code, username, onContinue) {
+  document.getElementById("formPanel").classList.add("hide");
+  document.getElementById("recPanel").classList.remove("hide");
+  document.getElementById("recTitle").textContent = title;
+  document.getElementById("recDesc").innerHTML = desc;
+  document.getElementById("recCodeText").textContent = code;
+  document.getElementById("recCopyMsg").textContent = "";
+  var chk = document.getElementById("recSavedCheck");
+  var goBtn = document.getElementById("recContinueBtn");
+  chk.checked = false;
+  goBtn.disabled = true;
+  pendingRecUser = username || "";
+  pendingContinueFn = onContinue;
+}
+
+document.getElementById("recSavedCheck").onchange = function() {
+  document.getElementById("recContinueBtn").disabled = !this.checked;
+};
+
+document.getElementById("recCopyBtn").onclick = function() {
+  var code = document.getElementById("recCodeText").textContent;
+  var msgEl = document.getElementById("recCopyMsg");
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(code).then(function() {
+      msgEl.textContent = "已复制到剪贴板，请立刻粘贴到备忘录或密码管理器保存";
+    }).catch(function() {
+      msgEl.textContent = "请手动长按或选中上方恢复码复制";
+    });
+  } else {
+    msgEl.textContent = "请手动选中上方恢复码复制";
+  }
+};
+
+document.getElementById("recDownBtn").onclick = function() {
+  var code = document.getElementById("recCodeText").textContent;
+  var u = pendingRecUser || "yexi";
+  var content = "夜息账号恢复码（请妥善保管，勿泄露给他人）\n" +
+    "用户名：" + u + "\n" +
+    "恢复码：" + code + "\n" +
+    "说明：忘记密码时可在登录页点「忘记密码」凭此恢复码自助重置。\n";
+  var blob = new Blob([content], { type: "text/plain;charset=utf-8" });
+  var url = URL.createObjectURL(blob);
+  var a = document.createElement("a");
+  a.href = url;
+  a.download = "夜息_恢复码_" + u + ".txt";
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(function() { URL.revokeObjectURL(url); }, 2000);
+  document.getElementById("recCopyMsg").textContent = "已下载备份文件「夜息_恢复码_" + u + ".txt」";
+};
+
+document.getElementById("recContinueBtn").onclick = function() {
+  if (typeof pendingContinueFn === "function") {
+    var fn = pendingContinueFn;
+    pendingContinueFn = null;
+    fn();
+  }
+};
+
 document.getElementById("tabLogin").onclick = function() { setMode("login"); };
 document.getElementById("tabReg").onclick = function() { setMode("reg"); };
+document.getElementById("forgotBtn").onclick = function() { setMode("reset"); };
 
 function doLogin(username, password, after) {
   yPost("/api/login", { username: username, password: password })
@@ -223,7 +366,6 @@ function doLogin(username, password, after) {
       }
       ySetToken(d.token);
       showMsg("正在整理你的耳朵档案…");
-      // 迁移游客档案：失败也不能挡住登录
       yPost("/api/migrate", {}).catch(function() {}).then(function() {
         location.href = after || from;
       });
@@ -236,10 +378,17 @@ function doLogin(username, password, after) {
 submitBtn.onclick = function() {
   var username = document.getElementById("username").value.trim();
   var password = document.getElementById("password").value;
+  var recCode = document.getElementById("recoveryCode").value.trim();
+
   if (!username || !password) {
-    showMsg("请填好用户名和密码");
+    showMsg(mode === "reset" ? "请填好用户名和新密码" : "请填好用户名和密码");
     return;
   }
+  if (mode === "reset" && !recCode) {
+    showMsg("请填入注册时保存的恢复码");
+    return;
+  }
+
   submitBtn.disabled = true;
   showMsg("");
 
@@ -251,13 +400,45 @@ submitBtn.onclick = function() {
           submitBtn.disabled = false;
           return;
         }
-        // 新用户注册后直接进入听觉图鉴，先认识自己的耳朵
-        showMsg("注册好了，听 5 组盲测生成你的听觉图鉴…");
-        doLogin(username, password, "ear_test.html");
+        submitBtn.disabled = false;
+        if (d.recovery_code) {
+          showRecoveryPanel(
+            "注册成功 · 请妥善保存恢复码",
+            "⚠ 重要：这是找回密码的唯一凭证，<b>只会显示这一次，离开后无法再查看</b>。请立刻复制或下载存到备忘录里，弄丢就找不回账号了。",
+            d.recovery_code,
+            username,
+            function() { doLogin(username, password, "ear_test.html"); }
+          );
+        } else {
+          doLogin(username, password, "ear_test.html");
+        }
       }).catch(function(e) {
         showMsg("连接后端失败：" + e.message);
         submitBtn.disabled = false;
       });
+  } else if (mode === "reset") {
+    yPost("/api/reset_password", {
+      username: username,
+      recovery_code: recCode,
+      new_password: password
+    }).then(function(r) { return r.json(); }).then(function(d) {
+      if (!d.ok) {
+        showMsg(d.message || "重置失败");
+        submitBtn.disabled = false;
+        return;
+      }
+      submitBtn.disabled = false;
+      showRecoveryPanel(
+        "密码已重置 · 请保存新恢复码",
+        "⚠ 重要：旧恢复码已失效，下面这串新恢复码<b>仅显示一次，离开后无法再次查看</b>。请先复制或下载备份，再勾选确认继续登录。",
+        d.recovery_code,
+        username,
+        function() { doLogin(username, password, from); }
+      );
+    }).catch(function(e) {
+      showMsg("连接后端失败：" + e.message);
+      submitBtn.disabled = false;
+    });
   } else {
     doLogin(username, password);
   }

@@ -61,4 +61,91 @@ function initYexiTabbar(activePage) {
       top.appendChild(nav);
     }
   }
+
+  // 3. 全站深夜护眼模式（压暗暖屏防刺眼，跨页面记住状态）
+  initNightEyeCare(top);
+}
+
+function initNightEyeCare(topEl) {
+  if (document.getElementById("yEyeCareOverlay")) return;
+
+  var style = document.createElement("style");
+  style.textContent =
+    "#yEyeCareOverlay{position:fixed;inset:0;pointer-events:none;z-index:9990;" +
+      "background:rgba(14,7,2,0.44);mix-blend-mode:multiply;opacity:0;transition:opacity .45s ease}" +
+    "html.y-eyecare #yEyeCareOverlay{opacity:1}" +
+    "html.y-eyecare body{filter:brightness(0.76) saturate(0.84) sepia(0.14);transition:filter .45s ease}" +
+    ".y-eyecare-btn{border:none;border-radius:999px;padding:6px 12px;font-size:12px;letter-spacing:.06em;" +
+      "background:rgba(255,255,255,.065);color:rgba(236,228,248,.78);cursor:pointer;font-family:inherit;" +
+      "transition:background .35s ease,color .35s ease;white-space:nowrap}" +
+    ".y-eyecare-btn:hover{background:rgba(233,183,131,.16);color:#fff}" +
+    ".y-eyecare-btn.on{background:rgba(233,183,131,.24);color:#ffe7c2}";
+  document.head.appendChild(style);
+
+  var ov = document.createElement("div");
+  ov.id = "yEyeCareOverlay";
+  ov.setAttribute("aria-hidden", "true");
+  document.body.appendChild(ov);
+
+  var EYE_KEY = "yezi_eyecare_v1";
+  var enabled = false;
+  try { enabled = localStorage.getItem(EYE_KEY) === "1"; } catch (e) {}
+
+  var btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "y-eyecare-btn";
+  btn.title = "深夜极暗护眼暖屏（关灯不刺眼）";
+
+  function applyEye(next) {
+    enabled = !!next;
+    document.documentElement.classList.toggle("y-eyecare", enabled);
+    btn.classList.toggle("on", enabled);
+    btn.textContent = enabled ? "☾ 护眼·开" : "☾ 护眼";
+    try { localStorage.setItem(EYE_KEY, enabled ? "1" : "0"); } catch (e) {}
+  }
+
+  btn.onclick = function() { applyEye(!enabled); };
+  applyEye(enabled);
+
+  if (topEl) {
+    var authSlot = topEl.querySelector(".auth-slot");
+    if (authSlot) {
+      topEl.insertBefore(btn, authSlot);
+    } else {
+      topEl.appendChild(btn);
+    }
+  }
+}
+
+// 全站统一锁屏封面 + 蓝牙耳机线控（Media Session API）
+function yUpdateMediaSession(opts) {
+  if (!("mediaSession" in navigator) || typeof MediaMetadata !== "function") return;
+  var o = opts || {};
+  var imgUrl = o.img || "img/moon-water.jpg";
+  if (imgUrl && imgUrl.indexOf("http") !== 0) {
+    try { imgUrl = new URL(imgUrl, location.href).href; } catch (e) {}
+  }
+  try {
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: o.title || "夜息声景",
+      artist: o.artist || "夜息 · 真实自然录音",
+      album: o.album || "深夜助眠",
+      artwork: [
+        { src: imgUrl, sizes: "512x512", type: "image/jpeg" }
+      ]
+    });
+    navigator.mediaSession.playbackState = o.playing ? "playing" : "paused";
+    if (typeof o.onPlay === "function") {
+      navigator.mediaSession.setActionHandler("play", o.onPlay);
+    }
+    if (typeof o.onPause === "function") {
+      navigator.mediaSession.setActionHandler("pause", o.onPause);
+    }
+    if (typeof o.onNext === "function") {
+      navigator.mediaSession.setActionHandler("nexttrack", o.onNext);
+    }
+    if (typeof o.onPrev === "function") {
+      navigator.mediaSession.setActionHandler("previoustrack", o.onPrev);
+    }
+  } catch (e) {}
 }

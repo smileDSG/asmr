@@ -137,25 +137,12 @@ function yNeedLogin(what, fromPage) {
   return true;
 }
 
-// ===== 入口门闸：没登录、也没选过游客，就先去 gate.html 二选一 =====
-// gate.html 和 auth.html 自己不拦，否则会来回跳
+// ===== 入口门闸已取消：首次打开默认游客直接进，只有真正需要同步/发广场/导出时才提示登录 =====
 function yGateCheck() {
-  var page = location.pathname.split("/").pop() || "index.html";
-  if (page === "gate.html" || page === "auth.html") return;
-
-  // 有 token 说明登录过，直接放行
-  if (yToken()) return;
-
-  // 选过游客就记住，不再弹
   try {
-    if (localStorage.getItem("yezi_guest") === "1") return;
-  } catch (e) {
-    // 本地存储不可用时别把人挡在外面
-    return;
-  }
-
-  var from = page;
-  if (!/^[A-Za-z0-9_-]+\.html$/.test(from)) from = "home.html";
-  location.href = "gate.html?from=" + encodeURIComponent(from);
+    if (!yToken() && localStorage.getItem("yezi_guest") !== "1") {
+      localStorage.setItem("yezi_guest", "1");
+    }
+  } catch (e) {}
 }
 yGateCheck();

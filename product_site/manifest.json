@@ -1,0 +1,19 @@
+{
+  "name": "夜息 · 助眠声景",
+  "short_name": "夜息",
+  "description": "纯净无广告、无缝循环的真实自然录音与 AI 助眠声景",
+  "start_url": "/home.html",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#07050d",
+  "theme_color": "#0d0919",
+  "icons": [
+    {
+      "src": "img/moon-water.jpg",
+      "sizes": "512x512",
+      "type": "image/jpeg",
+      "purpose": "any"
+    }
+  ]
+}
