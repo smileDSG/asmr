@@ -20,7 +20,44 @@
   var HANN_IN = makeCurve(64, function(t) { return 0.5 * (1 - Math.cos(t * Math.PI)); });
   var HANN_OUT = makeCurve(64, function(t) { return 0.5 * (1 + Math.cos(t * Math.PI)); });
 
-  function analyzeAudioBuffer(buffer) {
+  function buildSeamlessLoopBuffer(ctx, buffer, startFrame, endFrame) {
+    if (!ctx || typeof ctx.createBuffer !== "function") return buffer;
+    var sr = buffer.sampleRate || 44100;
+    var nCh = buffer.numberOfChannels || 1;
+    var s0 = Math.max(0, Math.min(startFrame || 0, buffer.length));
+    var s1 = Math.max(s0, Math.min(endFrame || buffer.length, buffer.length));
+    var usableLen = s1 - s0;
+    if (usableLen < Math.floor(sr * 1.0)) {
+      s0 = 0;
+      s1 = buffer.length;
+      usableLen = buffer.length;
+    }
+
+    var xfadeFrames = Math.min(Math.floor(sr * 1.5), Math.floor(usableLen * 0.15));
+    if (xfadeFrames < 64 || usableLen <= xfadeFrames * 2) {
+      return buffer;
+    }
+
+    var outLen = usableLen - xfadeFrames;
+    var outBuf = ctx.createBuffer(nCh, outLen, sr);
+    var halfPi = Math.PI * 0.5;
+    var denom = Math.max(1, xfadeFrames - 1);
+
+    for (var c = 0; c < nCh; c++) {
+      var src = buffer.getChannelData(c);
+      var dst = outBuf.getChannelData(c);
+      // 头部 xfadeFrames：用等功率余弦把尾部渐出和头部渐入无缝闭合，使 outBuf[outLen-1] 与 outBuf[0] 采样级连续
+      for (var i = 0; i < xfadeFrames; i++) {
+        var theta = (i / denom) * halfPi;
+        dst[i] = src[s0 + i] * Math.sin(theta) + src[s0 + outLen + i] * Math.cos(theta);
+      }
+      // 中段原样拷贝（零音质处理）
+      dst.set(src.subarray(s0 + xfadeFrames, s0 + outLen), xfadeFrames);
+    }
+    return outBuf;
+  }
+
+  function analyzeAudioBuffer(buffer, ctx) {
     var sr = buffer.sampleRate || 44100;
     var nCh = buffer.numberOfChannels || 1;
     var ch0 = buffer.getChannelData(0);
@@ -29,6 +66,7 @@
 
     // 0.25s 分块测有效 RMS，忽略极静音块，对齐到柔和睡前基准 (-32 dBFS / 0.025) 并保护峰值不削波
     var block = Math.max(1, Math.floor(sr * 0.25));
+    var blockRms = [];
     var activeRms = [];
     var sumSqAll = 0;
     var countAll = 0;
@@ -50,6 +88,7 @@
       }
       var samplesCount = Math.ceil(block / 4);
       var rms = Math.sqrt(sumSq / Math.max(1, samplesCount));
+      blockRms.push(rms);
       if (rms >= 0.0002) {
         activeRms.push(rms);
       }
@@ -65,6 +104,25 @@
       calGain = clamp(0.025 / med, 0.20, 20.0);
       if (peak > 1e-6 && peak * calGain > 0.85) {
         calGain = Math.max(0.20, 0.85 / peak);
+      }
+    }
+
+    // 精确裁剪首尾死静音，避免循环接缝出现数秒停顿
+    var trimStartFrame = 0;
+    var trimEndFrame = len;
+    if (blockRms.length > 8 && med > 1e-6) {
+      var silThr = Math.max(0.0005, med * 0.22);
+      var firstBlk = 0;
+      while (firstBlk < blockRms.length && blockRms[firstBlk] < silThr) {
+        firstBlk += 1;
+      }
+      var lastBlk = blockRms.length - 1;
+      while (lastBlk > firstBlk && blockRms[lastBlk] < silThr) {
+        lastBlk -= 1;
+      }
+      if (lastBlk > firstBlk + 6) {
+        trimStartFrame = firstBlk * block;
+        trimEndFrame = Math.min(len, (lastBlk + 1) * block);
       }
     }
 
@@ -86,9 +144,10 @@
     }
 
     var activeBuckets = [];
+    var bMed = 0;
     if (bucketList.length > 0) {
       bucketRmsList.sort(function(x, y) { return x - y; });
-      var bMed = bucketRmsList[Math.floor(bucketRmsList.length * 0.5)];
+      bMed = bucketRmsList[Math.floor(bucketRmsList.length * 0.5)];
       var threshold = Math.max(0.002, bMed * 0.65);
       for (var bi = 0; bi < bucketList.length; bi++) {
         if (bucketList[bi].rms >= threshold) {
@@ -100,18 +159,12 @@
       activeBuckets.push(0);
     }
 
-    // 若音频开头明显静音/极轻（例如麦套轻扫前5秒、深夜翻书前4秒），记录首个有效发声秒数，首轮循环直接跳过静音段
-    var firstActiveSec = 0;
-    if (bucketList.length > 2 && activeBuckets.length > 0 && activeBuckets[0] > 0) {
-      var startRms = bucketList[0].rms;
-      if (startRms < Math.max(0.0025, bMed * 0.45)) {
-        var maxSkip = Math.max(0, (len / sr) - 4.0);
-        firstActiveSec = Math.min(activeBuckets[0], maxSkip);
-      }
-    }
+    var firstActiveSec = trimStartFrame / sr;
+    var seamlessBuffer = buildSeamlessLoopBuffer(ctx, buffer, trimStartFrame, trimEndFrame);
 
     return {
       buffer: buffer,
+      seamlessBuffer: seamlessBuffer,
       calGain: calGain,
       activeBuckets: activeBuckets,
       firstActiveSec: firstActiveSec
@@ -358,6 +411,7 @@
       return self.loadingPromises[path];
     }
     var ctx = self._ensureContext();
+    var isLocal = String(path || "").indexOf("local_") === 0;
     var url = self.apiBase + "/api/asset?name=" + encodeURIComponent(path);
     self.onLoadState(path, "loading");
 
@@ -367,13 +421,18 @@
     }
 
     var attemptFetchAndDecode = function(retriesLeft) {
-      return fetch(url, fetchOpts)
-        .then(function(res) {
+      var arrPromise;
+      if (isLocal && global.YexiLocalSounds) {
+        arrPromise = global.YexiLocalSounds.loadArrayBuffer(path);
+      } else {
+        arrPromise = fetch(url, fetchOpts).then(function(res) {
           if (!res.ok) {
             throw new Error("素材加载失败 (" + res.status + ")");
           }
           return res.arrayBuffer();
-        })
+        });
+      }
+      return arrPromise
         .then(function(arr) {
           return new Promise(function(resolve, reject) {
             var ret = ctx.decodeAudioData(arr, resolve, reject);
@@ -383,7 +442,7 @@
           });
         })
         .catch(function(err) {
-          if (retriesLeft > 0) {
+          if (!isLocal && retriesLeft > 0) {
             return new Promise(function(r) { setTimeout(r, 220); }).then(function() {
               return attemptFetchAndDecode(retriesLeft - 1);
             });
@@ -396,7 +455,7 @@
       return attemptFetchAndDecode(1);
     })
       .then(function(decoded) {
-        var entry = analyzeAudioBuffer(decoded);
+        var entry = analyzeAudioBuffer(decoded, ctx);
         entry.lastUsedAt = Date.now();
         self.buffers[path] = entry;
         delete self.loadingPromises[path];
@@ -583,18 +642,29 @@
     if (ch.disposed || !self.isPlaying) return;
     ch.started = true;
     var ctx = self.ctx;
-    ch.nextStartTime = ctx.currentTime + 0.04;
-    self._scheduleLoopSegment(ch, entry, ch.nextStartTime, true);
+    var loopBuf = entry.seamlessBuffer || entry.buffer;
+    var startTime = ctx.currentTime + 0.03;
 
-    if (entry.buffer.duration > 0.2) {
-      ch.loopTimer = setInterval(function() {
-        if (ch.disposed || !self.isPlaying) return;
-        var horizon = ctx.currentTime + 1.0;
-        while (ch.nextStartTime < horizon) {
-          self._scheduleLoopSegment(ch, entry, ch.nextStartTime, false);
-        }
-      }, 200);
-    }
+    // 直接使用首尾已无缝闭合的 Buffer + 硬件原生 loop=true，彻底杜绝切后台/锁屏定时断流与循环停顿
+    var src = ctx.createBufferSource();
+    src.buffer = loopBuf;
+    src.loop = true;
+
+    var subGain = ctx.createGain();
+    subGain.gain.setValueAtTime(0, startTime);
+    subGain.gain.setValueCurveAtTime(SIN_IN, startTime, 0.12);
+
+    src.connect(subGain);
+    subGain.connect(ch.trackGain);
+
+    var rec = { src: src, subGain: subGain };
+    ch.playingSources.push(rec);
+    src.onended = function() {
+      var idx = ch.playingSources.indexOf(rec);
+      if (idx !== -1) ch.playingSources.splice(idx, 1);
+    };
+
+    src.start(startTime);
   };
 
   YexiMixer.prototype._triggerIntermittentBurst = function(ch, entry, isFirstBurst) {
@@ -674,7 +744,8 @@
       ch._pendingFadeInSec = 0;
       self._applyChannelGain(ch, entry.calGain, 0.08, fadeIn);
       if (!ch.started) {
-        if (ch.mode === "intermittent") {
+        // 单轨播放时始终走连续无缝循环，避免出现“放几秒停几秒”的突兀空窗
+        if (ch.mode === "intermittent" && self.currentTracks.length > 1) {
           self._startIntermittent(ch, entry);
         } else {
           self._startLoop(ch, entry);
@@ -966,36 +1037,11 @@
             seedIdx += 1;
           }
         } else {
-          if (bufDur <= 0.2) {
-            var s0 = offline.createBufferSource();
-            s0.buffer = buffer;
-            s0.loop = true;
-            s0.connect(trackGain);
-            s0.start(0);
-          } else {
-            var xfade = Math.min(2.0, Math.max(0.35, bufDur * 0.12));
-            var step = Math.max(0.2, bufDur - xfade);
-            var t = 0;
-            var first = true;
-            while (t < durSec) {
-              var lSrc = offline.createBufferSource();
-              lSrc.buffer = buffer;
-              var lGain = offline.createGain();
-              if (first) {
-                lGain.gain.setValueAtTime(1, t);
-              } else {
-                lGain.gain.value = 0;
-                lGain.gain.setValueCurveAtTime(SIN_IN, t, xfade);
-              }
-              lGain.gain.setValueCurveAtTime(COS_OUT, t + step, xfade);
-              lSrc.connect(lGain);
-              lGain.connect(trackGain);
-              lSrc.start(t, 0, bufDur + 0.02);
-              lSrc.stop(t + bufDur + 0.04);
-              t += step;
-              first = false;
-            }
-          }
+          var lSrc = offline.createBufferSource();
+          lSrc.buffer = entry.seamlessBuffer || buffer;
+          lSrc.loop = true;
+          lSrc.connect(trackGain);
+          lSrc.start(0);
         }
       }
 

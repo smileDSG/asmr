@@ -94,12 +94,17 @@ def init_db():
             id            INTEGER PRIMARY KEY AUTOINCREMENT,
             username      TEXT UNIQUE NOT NULL,
             password_hash TEXT NOT NULL,
+            recovery_hash TEXT NOT NULL DEFAULT '',
             created_at    REAL NOT NULL
         )
     """)
     # 个性化资料：昵称、头像（预设图形+配色，不上传真脸）、一句话简介
     # 老库没有这些列，用 ALTER TABLE 补，已存在就跳过
     user_cols = {row[1] for row in conn.execute("PRAGMA table_info(users)").fetchall()}
+    if "recovery_hash" not in user_cols:
+        conn.execute(
+            "ALTER TABLE users ADD COLUMN recovery_hash TEXT NOT NULL DEFAULT ''"
+        )
     if "display_name" not in user_cols:
         conn.execute(
             "ALTER TABLE users ADD COLUMN display_name TEXT NOT NULL DEFAULT ''"
@@ -319,24 +324,95 @@ def valid_password(password):
     return MIN_PASSWORD_LEN <= len(password) <= MAX_PASSWORD_LEN
 
 
-def register(username, password):
-    # 返回 (ok, message)
+RECOVERY_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
+
+
+def generate_recovery_code():
+    part1 = "".join(secrets.choice(RECOVERY_ALPHABET) for _ in range(4))
+    part2 = "".join(secrets.choice(RECOVERY_ALPHABET) for _ in range(4))
+    return "YX-%s-%s" % (part1, part2)
+
+
+def _norm_recovery_code(code):
+    raw = str(code or "").upper().replace("-", "").replace(" ", "").strip()
+    return raw
+
+
+def register_with_recovery(username, password):
+    # 返回 (ok, message, recovery_code)
     username = (username or "").strip()
     if not valid_username(username):
-        return False, "用户名需 2-32 位，只能用字母数字下划线和短横线"
+        return False, "用户名需 2-32 位，只能用字母数字下划线和短横线", ""
     if not valid_password(password):
-        return False, "密码需 8-128 位"
+        return False, "密码需 8-128 位", ""
 
+    code = generate_recovery_code()
+    rec_hash = hash_password(_norm_recovery_code(code))
     conn = connect()
     try:
         conn.execute(
-            "INSERT INTO users(username, password_hash, created_at) VALUES(?,?,?)",
-            (username, hash_password(password), time.time()),
+            "INSERT INTO users(username, password_hash, recovery_hash, created_at) VALUES(?,?,?,?)",
+            (username, hash_password(password), rec_hash, time.time()),
         )
         conn.commit()
-        return True, "注册成功"
+        return True, "注册成功", code
     except sqlite3.IntegrityError:
-        return False, "这个用户名已被占用"
+        return False, "这个用户名已被占用", ""
+    finally:
+        conn.close()
+
+
+def register(username, password):
+    ok, msg, _ = register_with_recovery(username, password)
+    return ok, msg
+
+
+def rotate_recovery_code(user_id):
+    code = generate_recovery_code()
+    rec_hash = hash_password(_norm_recovery_code(code))
+    conn = connect()
+    try:
+        conn.execute("UPDATE users SET recovery_hash=? WHERE id=?", (rec_hash, int(user_id)))
+        conn.commit()
+        return code
+    finally:
+        conn.close()
+
+
+def reset_password_with_recovery(username, recovery_code, new_password):
+    # 返回 (ok, message, new_recovery_code)
+    generic = "用户名或恢复码不对"
+    username = (username or "").strip()
+    norm_code = _norm_recovery_code(recovery_code)
+    if not username or not norm_code:
+        return False, "请填好用户名和恢复码", ""
+    if not valid_password(new_password):
+        return False, "新密码需 8-128 位", ""
+
+    conn = connect()
+    try:
+        if is_locked(conn, username):
+            return False, "尝试次数太多，请 15 分钟后再试", ""
+        row = conn.execute(
+            "SELECT id, recovery_hash FROM users WHERE username=?",
+            (username,),
+        ).fetchone()
+        if not row or not row[1] or not verify_password(norm_code, row[1]):
+            note_failed(conn, username)
+            return False, generic, ""
+
+        uid = row[0]
+        next_code = generate_recovery_code()
+        next_rec_hash = hash_password(_norm_recovery_code(next_code))
+        conn.execute(
+            "UPDATE users SET password_hash=?, recovery_hash=? WHERE id=?",
+            (hash_password(new_password), next_rec_hash, uid),
+        )
+        # 重置密码后清除旧会话，防旧设备继续保持登录
+        conn.execute("DELETE FROM sessions WHERE user_id=?", (uid,))
+        conn.execute("DELETE FROM login_attempts WHERE username=?", (username,))
+        conn.commit()
+        return True, "密码已重置，请保存新的恢复码", next_code
     finally:
         conn.close()
 

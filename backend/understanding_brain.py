@@ -61,7 +61,8 @@ def from_rules(say):
     elif any(k in positive for k in [
         "采耳", "掏耳", "羽毛", "毛刷", "梳头", "梳发", "麦套", "扫麦",
         "翻书", "翻页", "写字", "铅笔", "轻敲", "敲击", "抓挠", "海绵",
-        "糖纸", "揉捏", "搓手", "asmr", "ASMR",
+        "糖纸", "揉捏", "搓手", "猫", "呼噜", "踩雪", "时钟", "钟表", "滴答",
+        "咖啡馆", "咖啡厅", "asmr", "ASMR",
     ]):
         intent["scene"] = "asmr"
         intent["scene_detail"] = "近场轻柔 ASMR 触发音"
@@ -138,9 +139,10 @@ ALLOWED_TRACK_SET = set(sound_catalog.ALLOWED_TRACK_FILES)
 ASMR_KEYWORDS = (
     "采耳", "掏耳", "羽毛", "毛刷", "梳头", "梳发", "麦套", "防风罩",
     "扫麦", "轻触麦", "翻书", "翻页", "写字", "铅笔", "笔记", "轻敲",
-    "敲击", "抓挠", "海绵", "糖纸", "揉捏", "搓手", "轻抚", "asmr", "ASMR",
+    "敲击", "抓挠", "海绵", "糖纸", "揉捏", "搓手", "轻抚",
+    "猫", "猫咪", "呼噜", "踩雪", "时钟", "钟表", "滴答", "asmr", "ASMR",
 )
-UNSUPPORTED_SOURCE_KEYWORDS = ("人声", "耳语", "说话", "讲故事", "口腔音", "咖啡馆", "颂钵", "钵音")
+UNSUPPORTED_SOURCE_KEYWORDS = ("人声", "耳语", "说话", "讲故事", "口腔音")
 
 
 def _clamp(val, lo, hi):
@@ -561,8 +563,15 @@ OVERLAY_SPECS = [
     (("海绵",), "ASMR_海绵抓挠_690084.hq.mp3", 0.38, 0.25, "loop", 0.4, "海绵"),
     (("轻敲", "敲击", "指尖"), "ASMR_指尖轻敲刮擦_866230.hq.mp3", 0.34, -0.32, "intermittent", 0.40, "敲击"),
     (("手部", "搓手"), "ASMR_手部轻搓抓挠_684746.hq.mp3", 0.32, 0.20, "intermittent", 0.32, "抓挠"),
-    (("轻抚", "抓挠"), "ASMR_轻抚抓挠_695629.hq.mp3", 0.38, -0.22, "intermittent", 0.38, "抓挠"),
-    (("糖纸", "揉捏"), "ASMR_糖纸揉捏_802609.hq.mp3", 0.28, 0.30, "intermittent", 0.32, "糖纸"),
+    (("轻抚", "抓挠"), "ASMR_轻抚抓挠_695629.hq.mp3", 0.38, -0.22, "loop", 0.38, "抓挠"),
+    (("糖纸", "揉捏"), "ASMR_糖纸揉捏_802609.hq.mp3", 0.28, 0.30, "loop", 0.32, "糖纸"),
+    (("猫", "猫咪", "小猫", "呼噜", "咕噜"), "猫咪_温柔呼噜_621006.hq.mp3", 0.52, -0.15, "loop", 0.4, "猫"),
+    (("时钟", "钟表", "滴答"), "时钟_温暖滴答_256544.hq.mp3", 0.38, 0.22, "loop", 0.4, "钟表"),
+    (("踩雪", "下雪", "雪地"), "冬夜_踩雪漫步_420555.hq.mp3", 0.46, -0.12, "loop", 0.4, "雪"),
+    (("火车", "卧铺", "铁轨", "车厢"), "火车_夜行车厢_872228.hq.mp3", 0.56, 0.0, "loop", 0.4, "火车"),
+    (("咖啡馆", "咖啡厅"), "咖啡馆_静谧角落_403066.hq.mp3", 0.52, 0.0, "loop", 0.4, "咖啡馆"),
+    (("褐噪音", "褐噪", "粉噪音"), "底噪_深沉褐噪_829848.hq.mp3", 0.46, 0.0, "loop", 0.4, "褐噪"),
+    (("冥想", "颂钵", "嗡鸣", "慢波"), "冥想_柔缓低频_856225.hq.mp3", 0.44, 0.0, "loop", 0.4, "冥想"),
 ]
 
 
@@ -1044,7 +1053,8 @@ def design_soundscape_rules(
     if any(k in full_say for k in ("稳", "别突然", "不要炸", "别炸", "平稳", "别太吵", "不要太吵", "浅睡", "易醒", "打呼", "车流", "隔音", "遮蔽")) or "雷" in avoid_flags or "雷_档案" in avoid_flags:
         dynamics = "steady"
 
-    is_masking_sleep = any(k in full_say for k in ("浅睡", "易醒", "打呼", "呼噜", "车流", "隔音", "遮蔽", "外面吵", "窗外吵", "太吵"))
+    is_cat_purr = any(k in positive for k in ("猫", "猫咪")) and any(k in positive for k in ("呼噜", "咕噜", "猫"))
+    is_masking_sleep = any(k in full_say for k in ("浅睡", "易醒", "打呼", "车流", "隔音", "遮蔽", "外面吵", "窗外吵", "太吵")) or ("呼噜" in full_say and not is_cat_purr)
     is_racing_mind = any(k in full_say for k in ("焦虑", "胡思乱想", "停不下来", "压力", "心烦", "思绪", "想太多", "烦躁", "加班"))
     wants_pure_only = any(k in full_say for k in ("纯自然", "纯白噪音", "单轨", "单层", "只要雨", "只要海", "不要ASMR", "不要asmr"))
     ear_immersion = 50
@@ -1053,9 +1063,21 @@ def design_soundscape_rules(
         if isinstance(sc.get("immersion"), (int, float)):
             ear_immersion = sc["immersion"]
 
-    # 1. 选主底幕（覆盖自然场景 18 段 + 纯 ASMR 起手场景）
+    # 1. 选主底幕（覆盖自然/氛围场景 + 7 条新生活治愈场景 + 纯 ASMR 起手场景）
     bed_path = None
-    if any(k in positive for k in ("炉火", "壁炉", "篝火", "炭火", "营火")) and "火" not in avoid_flags:
+    if any(k in positive for k in ("火车", "卧铺", "铁轨", "车厢")):
+        bed_path = _pick_non_avoided(["火车_夜行车厢_872228.hq.mp3", "母带_城市夜雨_CC0.mp3"], avoid_tracks)
+        scene = "rain"
+    elif any(k in positive for k in ("咖啡馆", "咖啡厅")):
+        bed_path = _pick_non_avoided(["咖啡馆_静谧角落_403066.hq.mp3", "ASMR_翻书多人_575764.hq.mp3"], avoid_tracks)
+        scene = "asmr"
+    elif any(k in positive for k in ("褐噪音", "褐噪", "粉噪音", "色噪")):
+        bed_path = _pick_non_avoided(["底噪_深沉褐噪_829848.hq.mp3", "雨中低鸣.hq.mp3"], avoid_tracks)
+        scene = "rain"
+    elif any(k in positive for k in ("冥想", "颂钵", "嗡鸣", "慢波")):
+        bed_path = _pick_non_avoided(["冥想_柔缓低频_856225.hq.mp3", "雨中低鸣.hq.mp3"], avoid_tracks)
+        scene = "rain"
+    elif any(k in positive for k in ("炉火", "壁炉", "篝火", "炭火", "营火")) and "火" not in avoid_flags:
         if any(k in positive for k in ("夜营", "微火", "余烬", "别太吵", "不要太吵", "怕吵", "不吵", "极柔")):
             bed_path = _pick_non_avoided(["炉火_夜营氛围_766127.hq.mp3", "炉火_壁炉低燃_836535.hq.mp3"], avoid_tracks)
         elif any(k in positive for k in ("篝火", "噼啪", "木柴")) and "噼啪" not in avoid_flags:
@@ -1106,7 +1128,13 @@ def design_soundscape_rules(
     elif any(k in positive for k in ASMR_KEYWORDS):
         # 纯近场 ASMR 场景（未同时要求自然雨/海/溪/火铺底）
         scene = "asmr"
-        if any(k in positive for k in ("麦套", "防风罩", "扫麦")):
+        if any(k in positive for k in ("猫", "猫咪")) or (is_cat_purr):
+            bed_path = _pick_non_avoided(["猫咪_温柔呼噜_621006.hq.mp3", "炉火_壁炉低燃_836535.hq.mp3"], avoid_tracks)
+        elif any(k in positive for k in ("时钟", "钟表", "滴答")):
+            bed_path = _pick_non_avoided(["时钟_温暖滴答_256544.hq.mp3", "ASMR_翻书单人_360781.hq.mp3"], avoid_tracks)
+        elif any(k in positive for k in ("踩雪", "下雪", "雪地")):
+            bed_path = _pick_non_avoided(["冬夜_踩雪漫步_420555.hq.mp3", "夜风.hq.mp3"], avoid_tracks)
+        elif any(k in positive for k in ("麦套", "防风罩", "扫麦")):
             bed_path = _pick_non_avoided(["ASMR_麦套轻扫抓挠_803595.hq.mp3", "ASMR_采耳_690078.hq.mp3"], avoid_tracks)
         elif any(k in positive for k in ("采耳", "掏耳")):
             bed_path = _pick_non_avoided(["ASMR_采耳_690078.hq.mp3", "ASMR_麦套轻扫抓挠_803595.hq.mp3"], avoid_tracks)

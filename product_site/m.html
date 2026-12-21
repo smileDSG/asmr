@@ -164,12 +164,8 @@ function isLoggedIn(){
   try { return !!localStorage.getItem('yezi_token'); } catch (e) { return false; }
 }
 
-if (isLoggedIn()) {
-  app.src = targetPage + location.hash;
-} else {
-  // 没登录：去 gate，登录/游客选完再回 targetPage
-  app.src = 'gate.html?from=' + encodeURIComponent(targetPage);
-}
+// 首次打开直接进目标页，不再强弹登录门闸
+app.src = targetPage + location.hash;
 
 // 同源注入：隐藏 iframe 内页面滚动条外观（不影响滚动能力）。
 function patchScroll(){

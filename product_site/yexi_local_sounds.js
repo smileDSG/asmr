@@ -1,0 +1,222 @@
+// 夜息 · 纯本机音视频导入与 IndexedDB 私有存储（纯 ES5）
+// 隐私与合规：文件仅保存在用户本机浏览器 IndexedDB 中，绝不上传服务器，禁止发广场或商用导出
+
+(function(global) {
+  var DB_NAME = "yexi_local_sounds_v1";
+  var STORE_NAME = "sounds";
+  var DB_VER = 1;
+  var MAX_FILE_BYTES = 180 * 1024 * 1024; // 180MB 上限，防浏览器解码内存溢出
+
+  var dbPromise = null;
+  var metaCache = {}; // { "local_xxx": { path, name, desc, ... } }
+  var orderedList = [];
+
+  function isLocalPath(path) {
+    return String(path || "").indexOf("local_") === 0;
+  }
+
+  function openDb() {
+    if (dbPromise) return dbPromise;
+    dbPromise = new Promise(function(resolve, reject) {
+      if (!global.indexedDB) {
+        reject(new Error("当前浏览器不支持本机离线存储 (IndexedDB)"));
+        return;
+      }
+      var req = global.indexedDB.open(DB_NAME, DB_VER);
+      req.onupgradeneeded = function(e) {
+        var db = e.target.result;
+        if (!db.objectStoreNames.contains(STORE_NAME)) {
+          db.createObjectStore(STORE_NAME, { keyPath: "path" });
+        }
+      };
+      req.onsuccess = function(e) { resolve(e.target.result); };
+      req.onerror = function() { reject(new Error("打开本机音频库失败")); };
+    });
+    return dbPromise;
+  }
+
+  function cleanDisplayName(filename) {
+    var base = String(filename || "我的声音").replace(/\.[^.]+$/, "").trim();
+    if (base.length > 22) base = base.slice(0, 22) + "…";
+    return base || "本机声音";
+  }
+
+  function formatDur(sec) {
+    var s = Math.max(0, Math.round(sec || 0));
+    var m = Math.floor(s / 60);
+    var r = s % 60;
+    return m > 0 ? (m + "分" + (r < 10 ? "0" : "") + r + "秒") : (r + "秒");
+  }
+
+  function buildMeta(rec) {
+    var isVideo = /^video\//i.test(rec.mime || "") || /\.(mp4|mov|webm|mkv)$/i.test(rec.origName || "");
+    return {
+      path: rec.path,
+      name: rec.name || "本机声音",
+      desc: "本机私密 · " + (isVideo ? "已抽音轨" : "本地音频") + " · " + formatDur(rec.durationSec),
+      group: "本机",
+      layer: "texture",
+      defaultWeight: 0.72,
+      defaultPan: 0,
+      defaultMode: "loop",
+      defaultDensity: 0.4,
+      icon: "",
+      img: "img/moon-water.jpg",
+      accent: "#e9b783",
+      license: "仅限本机个人收听",
+      source: "本机导入",
+      isLocal: true,
+      durationSec: rec.durationSec || 0,
+      createdAt: rec.createdAt || 0
+    };
+  }
+
+  function refreshCacheFromRecords(records) {
+    metaCache = {};
+    orderedList = [];
+    records.sort(function(a, b) { return (b.createdAt || 0) - (a.createdAt || 0); });
+    for (var i = 0; i < records.length; i++) {
+      var m = buildMeta(records[i]);
+      metaCache[m.path] = m;
+      orderedList.push(m);
+    }
+    return orderedList.slice();
+  }
+
+  function listAll() {
+    return openDb().then(function(db) {
+      return new Promise(function(resolve, reject) {
+        var tx = db.transaction(STORE_NAME, "readonly");
+        var store = tx.objectStore(STORE_NAME);
+        var req = store.getAll();
+        req.onsuccess = function() {
+          resolve(refreshCacheFromRecords(req.result || []));
+        };
+        req.onerror = function() { reject(new Error("读取本机声音列表失败")); };
+      });
+    });
+  }
+
+  function readFileAsArrayBuffer(file) {
+    if (file && typeof file.arrayBuffer === "function") {
+      return file.arrayBuffer();
+    }
+    return new Promise(function(resolve, reject) {
+      var reader = new FileReader();
+      reader.onload = function() { resolve(reader.result); };
+      reader.onerror = function() { reject(new Error("读取本地文件失败")); };
+      reader.readAsArrayBuffer(file);
+    });
+  }
+
+  function importFile(file, audioCtx) {
+    if (!file) return Promise.reject(new Error("未选择文件"));
+    if (file.size > MAX_FILE_BYTES) {
+      return Promise.reject(new Error("文件超过 180MB，建议截取 5~10 分钟精华片段再导入"));
+    }
+
+    var ctx = audioCtx;
+    var createdTempCtx = false;
+    if (!ctx) {
+      var Ctx = global.AudioContext || global.webkitAudioContext;
+      if (!Ctx) return Promise.reject(new Error("当前浏览器不支持音频解码"));
+      ctx = new Ctx();
+      createdTempCtx = true;
+    }
+
+    return readFileAsArrayBuffer(file).then(function(arrBuf) {
+      // decodeAudioData 会消耗传入的 ArrayBuffer，先拷贝一份用于校验解码
+      var copyForDecode = arrBuf.slice(0);
+      return new Promise(function(resolve, reject) {
+        var ret = ctx.decodeAudioData(copyForDecode, resolve, reject);
+        if (ret && typeof ret.then === "function") {
+          ret.then(resolve, reject);
+        }
+      }).then(function(decoded) {
+        if (createdTempCtx && typeof ctx.close === "function") {
+          ctx.close().catch(function() {});
+        }
+        var path = "local_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 6);
+        var rec = {
+          path: path,
+          name: cleanDisplayName(file.name),
+          origName: file.name || "",
+          mime: file.type || "",
+          size: file.size || 0,
+          durationSec: decoded.duration || 0,
+          createdAt: Date.now(),
+          blob: new Blob([arrBuf], { type: file.type || "application/octet-stream" })
+        };
+        return openDb().then(function(db) {
+          return new Promise(function(resolve, reject) {
+            var tx = db.transaction(STORE_NAME, "readwrite");
+            tx.objectStore(STORE_NAME).put(rec);
+            tx.oncomplete = function() {
+              var meta = buildMeta(rec);
+              metaCache[meta.path] = meta;
+              orderedList.unshift(meta);
+              resolve(meta);
+            };
+            tx.onerror = function() { reject(new Error("保存到本机存储失败（可能是浏览器空间不足）")); };
+          });
+        });
+      }, function() {
+        if (createdTempCtx && typeof ctx.close === "function") {
+          ctx.close().catch(function() {});
+        }
+        throw new Error("无法从该文件提取音轨，请换用常见的 MP3 / WAV / M4A / MP4 文件");
+      });
+    });
+  }
+
+  function loadArrayBuffer(path) {
+    return openDb().then(function(db) {
+      return new Promise(function(resolve, reject) {
+        var tx = db.transaction(STORE_NAME, "readonly");
+        var req = tx.objectStore(STORE_NAME).get(path);
+        req.onsuccess = function() {
+          var rec = req.result;
+          if (!rec || !rec.blob) {
+            reject(new Error("本机找不到该私密声音文件（可能已被删除或更换了浏览器）"));
+            return;
+          }
+          readFileAsArrayBuffer(rec.blob).then(resolve, reject);
+        };
+        req.onerror = function() { reject(new Error("读取本机声音失败")); };
+      });
+    });
+  }
+
+  function remove(path) {
+    return openDb().then(function(db) {
+      return new Promise(function(resolve, reject) {
+        var tx = db.transaction(STORE_NAME, "readwrite");
+        tx.objectStore(STORE_NAME).delete(path);
+        tx.oncomplete = function() {
+          delete metaCache[path];
+          orderedList = orderedList.filter(function(m) { return m.path !== path; });
+          resolve();
+        };
+        tx.onerror = function() { reject(new Error("删除失败")); };
+      });
+    });
+  }
+
+  function getMeta(path) {
+    return metaCache[path] || null;
+  }
+
+  function getCachedList() {
+    return orderedList.slice();
+  }
+
+  global.YexiLocalSounds = {
+    isLocalPath: isLocalPath,
+    listAll: listAll,
+    importFile: importFile,
+    loadArrayBuffer: loadArrayBuffer,
+    remove: remove,
+    getMeta: getMeta,
+    getCachedList: getCachedList
+  };
+})(window);

@@ -865,14 +865,21 @@ def _render_intermittent_track(path, frames, sr, density):
     return out * cal_gain
 
 
-def render_core(items, seconds, apply_fades=True):
+def render_core(items, seconds, apply_fades=True, seamless_loop=False):
     # 按配比、恒定响度对齐与声像拼一段成品，零音质处理
     import numpy as np
 
     t0 = time.monotonic()
     sr = 44100
     frames = max(1, int(round(sr * float(seconds))))
-    mix = np.zeros((frames, 2), dtype="float32")
+    xfade = min(int(sr * 1.5), frames // 6) if seamless_loop else 0
+    render_frames = frames + xfade
+    mix = np.zeros((render_frames, 2), dtype="float32")
+    active_count = sum(
+        1
+        for raw in items
+        if _normalize_track_spec(raw)["rel"] and _normalize_track_spec(raw)["weight"] > 0
+    )
     for raw in items:
         spec = _normalize_track_spec(raw)
         rel = spec["rel"]
@@ -882,10 +889,10 @@ def render_core(items, seconds, apply_fades=True):
         path = os.path.join(BASE, rel)
         if not os.path.exists(path):
             continue
-        if spec["mode"] == "intermittent":
-            seg = _render_intermittent_track(path, frames, sr, spec["density"])
+        if spec["mode"] == "intermittent" and active_count > 1:
+            seg = _render_intermittent_track(path, render_frames, sr, spec["density"])
         else:
-            seg = executor.load_loop(path, frames, sr)
+            seg = executor.load_loop(path, render_frames, sr)
             cal_gain = _calc_active_rms_gain(seg, sr)
             seg = seg * cal_gain
 
@@ -900,6 +907,16 @@ def render_core(items, seconds, apply_fades=True):
 
         mix += seg * w
 
+    # 用多渲染出来的 xfade 尾段与头段做等功率余弦闭合，去掉首尾归零淡入淡出，使 <audio loop> 彻底无缝
+    if seamless_loop and xfade > 64 and len(mix) >= frames + xfade:
+        theta = np.linspace(0.0, np.pi * 0.5, xfade, dtype="float32")[:, None]
+        tail = mix[frames:frames + xfade].copy()
+        head = mix[:xfade].copy()
+        mix = mix[:frames].copy()
+        mix[:xfade] = head * np.sin(theta) + tail * np.cos(theta)
+    else:
+        mix = mix[:frames]
+
     mix_rms = float(np.sqrt(np.mean(mix**2))) if len(mix) > 0 else 0.0
     if mix_rms > 1e-6:
         mix_gain = _clamp(0.025 / mix_rms, 0.25, 4.0)
@@ -911,7 +928,7 @@ def render_core(items, seconds, apply_fades=True):
     peak = float(np.max(np.abs(mix))) if len(mix) > 0 else 0.0
     if peak > 0.95:
         mix = mix * (0.95 / peak)
-    if apply_fades:
+    if apply_fades and not seamless_loop:
         fi = min(int(sr * 0.5), frames // 2)
         if fi > 0:
             mix[:fi] *= np.linspace(0, 1, fi, dtype="float32")[:, None]
@@ -921,7 +938,7 @@ def render_core(items, seconds, apply_fades=True):
 
 
 def render(items, seconds):
-    return render_core(items, seconds, apply_fades=True)
+    return render_core(items, seconds, apply_fades=False, seamless_loop=True)
 
 
 def _normalize_timeline_segments(raw_segments):
@@ -1376,7 +1393,7 @@ def _items_cache_key(items, seconds):
                 "%s:%.3f:%.2f:%s:%.2f"
                 % (base, spec["weight"], spec["pan"], spec["mode"], spec["density"])
             )
-    key = f"v3|{int(seconds)}|" + "|".join(parts)
+    key = f"v4|{int(seconds)}|" + "|".join(parts)
     return hashlib.md5(key.encode("utf-8")).hexdigest()[:16]
 
 
@@ -3706,10 +3723,33 @@ class Handler(BaseHTTPRequestHandler):
 
         elif path == "/api/register":
             data = read_body(self)
-            ok, msg = auth_db.register(
+            ok, msg, code = auth_db.register_with_recovery(
                 data.get("username", ""), data.get("password", "")
             )
-            self.send_json({"ok": ok, "message": msg}, 200 if ok else 400)
+            self.send_json(
+                {"ok": ok, "message": msg, "recovery_code": code},
+                200 if ok else 400,
+            )
+
+        elif path == "/api/reset_password":
+            data = read_body(self)
+            ok, msg, next_code = auth_db.reset_password_with_recovery(
+                data.get("username", ""),
+                data.get("recovery_code", ""),
+                data.get("new_password", ""),
+            )
+            self.send_json(
+                {"ok": ok, "message": msg, "recovery_code": next_code},
+                200 if ok else 400,
+            )
+
+        elif path == "/api/recovery_code/rotate":
+            user = current_user(self)
+            if not user:
+                self.send_json({"error": "请先登录"}, 401)
+                return
+            code = auth_db.rotate_recovery_code(user["id"])
+            self.send_json({"ok": True, "recovery_code": code})
 
         elif path == "/api/login":
             data = read_body(self)

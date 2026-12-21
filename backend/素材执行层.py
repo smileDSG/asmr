@@ -224,10 +224,35 @@ def _limit_to_allowed(items, allowed, scene, avoid):
     return items
 
 
+def _trim_silence_edges(data, sr):
+    # 裁掉原始素材开头与结尾的死静音，防止循环接缝出现停顿（不改中间任何采样）
+    if len(data) < int(sr * 2.5):
+        return data
+    block = max(1, int(sr * 0.25))
+    n_blk = len(data) // block
+    if n_blk <= 8:
+        return data
+    usable = n_blk * block
+    blocks = data[:usable].reshape(n_blk, block, data.shape[1])
+    rms = np.sqrt(np.mean(blocks ** 2, axis=(1, 2)))
+    med = float(np.median(rms))
+    if med <= 1e-6:
+        return data
+    thr = max(0.0005, med * 0.22)
+    active = np.where(rms >= thr)[0]
+    if len(active) == 0:
+        return data
+    first_blk = int(active[0])
+    last_blk = int(active[-1])
+    if last_blk <= first_blk + 6:
+        return data
+    return data[first_blk * block:min(len(data), (last_blk + 1) * block)]
+
+
 def load_loop(path, target_frames, sr):
-    # 读取素材，循环到目标长度；只做声道对齐、采样率对齐与接缝等功率交叉淡化，不改音色
-    # 只需要 target_frames 长度，只解码所需秒数+余量，避免长录音整轨解码
-    need_sec = (float(target_frames) / float(sr)) + 0.5
+    # 读取素材，裁掉首尾静音并循环到目标长度；只做声道/采样率对齐与接缝等功率交叉淡化，不改音色
+    # 只需要 target_frames 长度，只解码所需秒数+余量，避免长录音整轨解码（留足 8s 余量应对开头静音裁剪）
+    need_sec = (float(target_frames) / float(sr)) + 8.0
     data, file_sr = read_audio(path, max_seconds=need_sec)
     if data.shape[1] == 1:
         data = np.repeat(data, 2, axis=1)
@@ -244,11 +269,13 @@ def load_loop(path, target_frames, sr):
         right = np.interp(x_new, x_old, data[:, 1])
         data = np.stack([left, right], axis=1).astype("float32")
 
+    data = _trim_silence_edges(data, sr)
+
     if len(data) >= target_frames:
         return data[:target_frames]
 
-    # 循环拼接，接缝使用最高 0.8s 等功率余弦交叉淡化（避免短素材接缝听出电平凹陷）
-    fade = min(int(sr * 0.8), len(data) // 6)
+    # 循环拼接，接缝使用最高 1.2s 等功率余弦交叉淡化（避免短素材接缝听出电平凹陷）
+    fade = min(int(sr * 1.2), len(data) // 6)
     out = data.copy()
     while len(out) < target_frames:
         need = target_frames - len(out)

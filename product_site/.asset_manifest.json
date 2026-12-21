@@ -2,13 +2,14 @@
   "version": 1,
   "assets": {
     "app_entry.js": "50135347427a",
-    "auth_ui.js": "9dc0a4c36a6d",
+    "auth_ui.js": "5ba281cb58f8",
     "feedback_ui.js": "9f58a72ac862",
-    "pay_ui.js": "542858d627a3",
+    "pay_ui.js": "fb0b5b9493ea",
     "theme.css": "328fbdb591b4",
-    "yexi_catalog.js": "e764d8eaddfe",
-    "yexi_mixer.js": "91dec4313cd3",
-    "yexi_shell.js": "2517923cb20d",
+    "yexi_catalog.js": "82aba2a4cd86",
+    "yexi_local_sounds.js": "08ee616eea27",
+    "yexi_mixer.js": "9b330c46213d",
+    "yexi_shell.js": "31ca97588133",
     "yexi_timeline.js": "76b9e7d328aa"
   }
 }

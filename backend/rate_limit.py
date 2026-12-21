@@ -43,6 +43,8 @@ GENERATE_PATHS = {
 AUTH_PATHS = {
     "/api/login",
     "/api/register",
+    "/api/reset_password",
+    "/api/recovery_code/rotate",
     "/api/pay/mock_success",
 }
 

@@ -765,10 +765,163 @@ var YEXI_SOUNDS = [
     source: "Freesound",
     freesoundId: "802609",
     sr: "44.1kHz"
+  },
+  {
+    path: "火车_夜行车厢_872228.hq.mp3",
+    name: "夜行火车",
+    desc: "夜行卧铺车厢与铁轨摇晃，安稳的旅途包裹感",
+    group: "氛围",
+    layer: "bed",
+    defaultWeight: 0.68,
+    defaultPan: 0,
+    defaultMode: "loop",
+    defaultDensity: 0.4,
+    icon: "",
+    img: "img/night-train.jpg",
+    accent: "#7e78d2",
+    license: "CC0 1.0 Public Domain",
+    source: "Freesound",
+    freesoundId: "872228",
+    sr: "48kHz"
+  },
+  {
+    path: "咖啡馆_静谧角落_403066.hq.mp3",
+    name: "静谧咖啡馆",
+    desc: "低语柔暖的咖啡馆角落，适合深夜自习与防孤单",
+    group: "氛围",
+    layer: "bed",
+    defaultWeight: 0.65,
+    defaultPan: 0,
+    defaultMode: "loop",
+    defaultDensity: 0.4,
+    icon: "",
+    img: "img/quiet-cafe.jpg",
+    accent: "#c99768",
+    license: "CC0 1.0 Public Domain",
+    source: "Freesound",
+    freesoundId: "403066",
+    sr: "48kHz"
+  },
+  {
+    path: "底噪_深沉褐噪_829848.hq.mp3",
+    name: "深沉褐噪音",
+    desc: "极柔极暖的低频色噪毯子，盖住杂念与外界噪音",
+    group: "氛围",
+    layer: "bed",
+    defaultWeight: 0.62,
+    defaultPan: 0,
+    defaultMode: "loop",
+    defaultDensity: 0.4,
+    icon: "",
+    img: "img/brown-noise.jpg",
+    accent: "#6c63b5",
+    license: "CC0 1.0 Public Domain",
+    source: "Freesound",
+    freesoundId: "829848",
+    sr: "48kHz"
+  },
+  {
+    path: "冬夜_踩雪漫步_420555.hq.mp3",
+    name: "冬夜踩雪",
+    desc: "松软积雪上的轻缓脚步声，清脆治愈的冬夜画面",
+    group: "ASMR",
+    layer: "texture",
+    defaultWeight: 0.48,
+    defaultPan: -0.12,
+    defaultMode: "loop",
+    defaultDensity: 0.4,
+    icon: "",
+    img: "img/winter-snow.jpg",
+    accent: "#8aa8e6",
+    license: "CC0 1.0 Public Domain",
+    source: "Freesound",
+    freesoundId: "420555",
+    sr: "48kHz"
+  },
+  {
+    path: "冥想_柔缓低频_856225.hq.mp3",
+    name: "柔缓冥想低频",
+    desc: "慢波呼吸感的深沉共振嗡鸣，配合 4-7-8 呼吸极易放空",
+    group: "氛围",
+    layer: "bed",
+    defaultWeight: 0.52,
+    defaultPan: 0,
+    defaultMode: "loop",
+    defaultDensity: 0.4,
+    icon: "",
+    img: "img/meditation-drone.jpg",
+    accent: "#9c82e8",
+    license: "CC0 1.0 Public Domain",
+    source: "Freesound",
+    freesoundId: "856225",
+    sr: "44.1kHz"
+  },
+  {
+    path: "时钟_温暖滴答_256544.hq.mp3",
+    name: "书桌小钟表",
+    desc: "清晰安稳的桌面小钟表轻缓滴答声，书房夜读绝配",
+    group: "ASMR",
+    layer: "texture",
+    defaultWeight: 0.42,
+    defaultPan: 0.22,
+    defaultMode: "loop",
+    defaultDensity: 0.4,
+    icon: "",
+    img: "img/desk-clock.jpg",
+    accent: "#d6a972",
+    license: "CC0 1.0 Public Domain",
+    source: "Freesound",
+    freesoundId: "256544",
+    sr: "48kHz"
+  },
+  {
+    path: "猫咪_温柔呼噜_621006.hq.mp3",
+    name: "猫咪呼噜",
+    desc: "窝在身旁轻柔平稳的猫咪呼噜声，温暖治愈的陪伴感",
+    group: "ASMR",
+    layer: "texture",
+    defaultWeight: 0.50,
+    defaultPan: -0.15,
+    defaultMode: "loop",
+    defaultDensity: 0.4,
+    icon: "",
+    img: "img/cat-purr.jpg",
+    accent: "#e5b27f",
+    license: "CC0 1.0 Public Domain",
+    source: "Freesound",
+    freesoundId: "621006",
+    sr: "44.1kHz"
   }
 ];
 
 var YEXI_STUDIO_PRESETS = [
+  {
+    id: "p_night_train",
+    title: "雨夜绿皮车",
+    desc: "夜行火车摇晃铺底，窗外下着柔和夜雨，旅途里的安心包裹感",
+    tracks: [
+      { path: "火车_夜行车厢_872228.hq.mp3", weight: 0.68, pan: 0, mode: "loop", density: 0.4 },
+      { path: "柔和雨.hq.mp3", weight: 0.52, pan: -0.22, mode: "loop", density: 0.4 }
+    ]
+  },
+  {
+    id: "p_cat_fireplace",
+    title: "暖炉猫窝",
+    desc: "暖融融的壁炉低燃，身旁窝着一只轻声呼噜的猫",
+    tracks: [
+      { path: "炉火_壁炉低燃_836535.hq.mp3", weight: 0.65, pan: 0.25, mode: "loop", density: 0.4 },
+      { path: "猫咪_温柔呼噜_621006.hq.mp3", weight: 0.55, pan: -0.18, mode: "loop", density: 0.4 }
+    ]
+  },
+  {
+    id: "p_cafe_study",
+    title: "深夜咖啡自习",
+    desc: "静谧咖啡馆柔暖底噪，桌边小钟表轻缓滴答，适合专注或防孤单",
+    tracks: [
+      { path: "咖啡馆_静谧角落_403066.hq.mp3", weight: 0.68, pan: 0, mode: "loop", density: 0.4 },
+      { path: "时钟_温暖滴答_256544.hq.mp3", weight: 0.36, pan: 0.28, mode: "loop", density: 0.4 }
+    ]
+  },
   {
     id: "p_attic_rain",
     title: "阁楼夜雨",
@@ -899,6 +1052,27 @@ function yDecodeMix(encoded) {
 function ySoundMeta(filename) {
   var raw = String(filename || "");
   var base = raw.split("/").pop().split("\\").pop();
+  if (base.indexOf("local_") === 0 && window.YexiLocalSounds) {
+    var localMeta = window.YexiLocalSounds.getMeta(base);
+    if (localMeta) return localMeta;
+    return {
+      path: base,
+      name: "本机私密声音",
+      desc: "仅保存在导入时的本机浏览器",
+      group: "本机",
+      layer: "texture",
+      defaultWeight: 0.72,
+      defaultPan: 0,
+      defaultMode: "loop",
+      defaultDensity: 0.4,
+      icon: "",
+      img: "img/moon-water.jpg",
+      accent: "#e9b783",
+      license: "仅限本机个人收听",
+      source: "本机导入",
+      isLocal: true
+    };
+  }
   for (var i = 0; i < YEXI_SOUNDS.length; i++) {
     if (YEXI_SOUNDS[i].path === base) {
       return YEXI_SOUNDS[i];

@@ -766,11 +766,11 @@
 
 <div class="tabbar"></div>
 
-<script src="auth_ui.js?v=9dc0a4c36a6d"></script>
-<script src="pay_ui.js?v=542858d627a3"></script>
-<script src="yexi_shell.js?v=2517923cb20d"></script>
-<script src="yexi_catalog.js?v=e764d8eaddfe"></script>
-<script src="yexi_mixer.js?v=91dec4313cd3"></script>
+<script src="auth_ui.js?v=5ba281cb58f8"></script>
+<script src="pay_ui.js?v=fb0b5b9493ea"></script>
+<script src="yexi_shell.js?v=31ca97588133"></script>
+<script src="yexi_catalog.js?v=82aba2a4cd86"></script>
+<script src="yexi_mixer.js?v=9b330c46213d"></script>
 <script>
 var API = YEXI_API;
 initAuthBar("agent.html");
@@ -1866,11 +1866,7 @@ function openFullPlayer(ver) {
     });
 }
 
-document.getElementById("earBadgeLink").addEventListener("click", function(e) {
-  if (yNeedLogin("开启听觉图鉴", "ear_test.html")) {
-    e.preventDefault();
-  }
-});
+// 游客也可直接进入听觉图鉴（结果先存本机，登录后自动迁移）
 
 // ===== 耳朵档案与记忆 =====
 function applyEarProfileUI(prof, goodCount) {

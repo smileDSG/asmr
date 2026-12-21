@@ -134,12 +134,12 @@ def check_catalog_and_assets():
     import sound_catalog
     import server
 
-    assert len(sound_catalog.ALL_SOUNDS) == 41, f"expected 41 sounds, got {len(sound_catalog.ALL_SOUNDS)}"
+    assert len(sound_catalog.ALL_SOUNDS) == 48, f"expected 48 sounds, got {len(sound_catalog.ALL_SOUNDS)}"
 
     layers = {}
     for item in sound_catalog.ALL_SOUNDS:
         layers[item["layer"]] = layers.get(item["layer"], 0) + 1
-    assert layers == {"bed": 18, "texture": 12, "accent": 11}, f"unexpected layers: {layers}"
+    assert layers == {"bed": 22, "texture": 15, "accent": 11}, f"unexpected layers: {layers}"
 
     disk_rels = set()
     for folder in ("product_assets", "scene_assets"):
@@ -159,13 +159,13 @@ def check_catalog_and_assets():
     arr_txt = m.group(1)
     js_paths = re.findall(r'path:\s*"([^"]+)"', arr_txt)
     js_imgs = re.findall(r'img:\s*"([^"]+)"', arr_txt)
-    assert len(js_paths) == 41, f"expected 41 YEXI_SOUNDS entries, got {len(js_paths)}"
+    assert len(js_paths) == 48, f"expected 48 YEXI_SOUNDS entries, got {len(js_paths)}"
     assert set(js_paths) == set(sound_catalog.ALLOWED_TRACK_FILES), "frontend/backend track mismatch"
     for rel_img in js_imgs:
         clean_img = rel_img.split("?", 1)[0].split("#", 1)[0].lstrip("/")
         full_img = os.path.join(SITE_DIR, clean_img)
         assert os.path.isfile(full_img), f"missing frontend cover image: {rel_img}"
-    print("  -> PASS: 41 sounds, layers(18/12/11), disk assets, and frontend catalog match")
+    print("  -> PASS: 48 sounds, layers(22/15/11), disk assets, and frontend catalog match")
 
 
 def check_core_logic_and_render():
@@ -260,7 +260,7 @@ def check_live_server_smoke():
         code, raw = _http(base + "/api/catalog")
         assert code == 200
         cat = json.loads(raw.decode("utf-8"))
-        assert len(cat.get("items") or []) == 41, "unexpected /api/catalog item count"
+        assert len(cat.get("items") or []) == 48, "unexpected /api/catalog item count"
 
         code, raw = _http(base + "/api/community_posts")
         assert code == 200 and "posts" in json.loads(raw.decode("utf-8"))

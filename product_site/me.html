@@ -408,6 +408,7 @@
       </div>
       <div class="profile-acts">
         <button type="button" class="ph-act" id="editProfileBtn" style="display:none">编辑资料</button>
+        <a class="ph-act" href="pricing.html" style="background:rgba(233,183,131,.14);color:#ffe7c2;padding:5px 12px;border-radius:999px">会员方案</a>
         <a class="ph-act" href="diy.html">+ 新调一段</a>
       </div>
     </div>
@@ -421,6 +422,16 @@
     <p class="profile-caption" id="profileSub">正在同步你的夜息档案…</p>
 
     <p class="guest-line" id="guestBanner" style="display:none">数据只存在这台机器的浏览器里 · <a href="auth.html?from=me.html">登录后跨设备同步</a></p>
+    <p class="guest-line" id="recoveryBar" style="display:none">忘记密码凭恢复码找回 · <a href="javascript:void(0)" id="rotateRecBtn">生成 / 重置恢复码</a></p>
+    <div id="recKeyBox" style="display:none;margin-top:12px;padding:14px 16px;border-radius:14px;background:rgba(234,180,100,0.12);border:1px solid rgba(234,180,100,0.38);text-align:left">
+      <div style="font-size:12px;color:#ffdca8;line-height:1.65;margin-bottom:10px">⚠ 重要：这是找回密码的唯一凭证，<b>只会显示这一次，刷新或收起后无法再查看</b>。请立刻复制或下载存到备忘录里。</div>
+      <div id="recCodeResult" style="font-family:monospace;font-size:18px;letter-spacing:0.14em;color:#fff7eb;background:rgba(5,3,10,0.65);padding:10px 12px;border-radius:10px;text-align:center;margin-bottom:10px;user-select:all"></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" class="y-btn-ghost" id="meRecCopyBtn" style="flex:1;min-width:90px">复制恢复码</button>
+        <button type="button" class="y-btn-ghost" id="meRecDownBtn" style="flex:1;min-width:90px">下载 .txt</button>
+        <button type="button" class="y-btn-primary" id="meRecCloseBtn" style="flex:1;min-width:90px">我已保存，收起</button>
+      </div>
+    </div>
 
     <div class="ent-box" id="entBox">
       <div class="ent-main">
@@ -508,10 +519,10 @@
 
 <div class="tabbar"></div>
 
-<script src="auth_ui.js?v=9dc0a4c36a6d"></script>
-<script src="pay_ui.js?v=542858d627a3"></script>
-<script src="yexi_shell.js?v=2517923cb20d"></script>
-<script src="yexi_catalog.js?v=e764d8eaddfe"></script>
+<script src="auth_ui.js?v=5ba281cb58f8"></script>
+<script src="pay_ui.js?v=fb0b5b9493ea"></script>
+<script src="yexi_shell.js?v=31ca97588133"></script>
+<script src="yexi_catalog.js?v=82aba2a4cd86"></script>
 <script src="feedback_ui.js?v=9f58a72ac862"></script>
 <script>
 var API = YEXI_API;
@@ -887,6 +898,68 @@ function renderProfileHeader() {
   document.getElementById("statStars").textContent = stats.total_stars_received || 0;
   document.getElementById("statForks").textContent = stats.total_forks_received || 0;
   document.getElementById("guestBanner").style.display = logged ? "none" : "block";
+  var recBar = document.getElementById("recoveryBar");
+  if (recBar) recBar.style.display = logged ? "block" : "none";
+}
+
+var rotateRecBtn = document.getElementById("rotateRecBtn");
+var latestMeRecCode = "";
+if (rotateRecBtn) {
+  rotateRecBtn.onclick = function() {
+    if (!window.confirm("生成新的恢复码后，旧恢复码会立即失效，且新恢复码只显示一次。确定生成吗？")) return;
+    var box = document.getElementById("recKeyBox");
+    var out = document.getElementById("recCodeResult");
+    box.style.display = "block";
+    out.textContent = "生成中…";
+    yPost("/api/recovery_code/rotate", {})
+      .then(function(r) { return r.json(); })
+      .then(function(d) {
+        if (!d || !d.ok || !d.recovery_code) {
+          out.textContent = (d && d.error) || "生成失败";
+          return;
+        }
+        latestMeRecCode = d.recovery_code;
+        out.textContent = d.recovery_code;
+      })
+      .catch(function() { out.textContent = "请求失败"; });
+  };
+}
+var meRecCopyBtn = document.getElementById("meRecCopyBtn");
+if (meRecCopyBtn) {
+  meRecCopyBtn.onclick = function() {
+    if (!latestMeRecCode) return;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(latestMeRecCode).then(function() {
+        meRecCopyBtn.textContent = "已复制 ✓";
+        setTimeout(function() { meRecCopyBtn.textContent = "复制恢复码"; }, 1800);
+      }).catch(function() {});
+    }
+  };
+}
+var meRecDownBtn = document.getElementById("meRecDownBtn");
+if (meRecDownBtn) {
+  meRecDownBtn.onclick = function() {
+    if (!latestMeRecCode) return;
+    var u = (hubData && hubData.username) || "yexi";
+    var content = "夜息账号恢复码（请妥善保管，勿泄露给他人）\n用户名：" + u + "\n恢复码：" + latestMeRecCode + "\n";
+    var blob = new Blob([content], { type: "text/plain;charset=utf-8" });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url;
+    a.download = "夜息_恢复码_" + u + ".txt";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function() { URL.revokeObjectURL(url); }, 2000);
+  };
+}
+var meRecCloseBtn = document.getElementById("meRecCloseBtn");
+if (meRecCloseBtn) {
+  meRecCloseBtn.onclick = function() {
+    latestMeRecCode = "";
+    document.getElementById("recCodeResult").textContent = "";
+    document.getElementById("recKeyBox").style.display = "none";
+  };
 }
 
 function renderMineTab(container) {
@@ -1678,7 +1751,7 @@ function loadEntitlement() {
       var fl = typeof q.free_left === "number" ? q.free_left : 2;
       var flim = typeof q.free_limit === "number" ? q.free_limit : 2;
       titleEl.textContent = "游客模式 · 今日免费剩 " + fl + "/" + flim + " 次";
-      descEl.textContent = "登录后跨设备同步，购买体验包额外叠加 3 次并解锁全库 41 段素材。";
+      descEl.textContent = "登录后跨设备同步，购买体验包额外叠加 3 次并解锁全库 48 段素材。";
       btnEl.style.display = "";
       btnEl.textContent = "解锁全库 / 加次数";
     }).catch(function() {
@@ -1714,7 +1787,7 @@ function loadEntitlement() {
       var uParts = [];
       if (q.catalog_expire_at) uParts.push("有效期至 " + formatExpire(q.catalog_expire_at));
       else uParts.push("永久有效");
-      uParts.push("全部 41 段素材可用 · 生成不限次");
+      uParts.push("全部 48 段素材可用 · 生成不限次");
       descEl.textContent = uParts.join(" · ");
       btnEl.style.display = "";
       btnEl.textContent = "续期 / 商用";
@@ -1726,7 +1799,7 @@ function loadEntitlement() {
       parts.push("已购剩 " + pl + " 次");
     }
     if (q.unlocked) {
-      parts.push(q.catalog_expire_at ? ("全库有效期至 " + formatExpire(q.catalog_expire_at) + "（已收藏作品到期后仍可永久听）") : "全库 41 段素材已解锁");
+      parts.push(q.catalog_expire_at ? ("全库有效期至 " + formatExpire(q.catalog_expire_at) + "（已收藏作品到期后仍可永久听）") : "全库 48 段素材已解锁");
       titleEl.textContent = "共可用 " + tl + " 次生成 · 全库已解锁";
       btnEl.textContent = "再加次数";
     } else if (pl > 0) {
