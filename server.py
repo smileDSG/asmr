@@ -3877,21 +3877,12 @@ class Handler(BaseHTTPRequestHandler):
             code = auth_db.rotate_recovery_code(user["id"])
             self.send_json({"ok": True, "recovery_code": code})
 
-        elif path == "/api/recovery_code/claim":
-            data = read_body(self)
-            ok, msg, code = auth_db.claim_recovery_code_by_phone(
-                data.get("username", ""), data.get("phone", "")
-            )
-            self.send_json(
-                {"ok": ok, "message": msg, "recovery_code": code},
-                200 if ok else 400,
-            )
-
         elif path == "/api/phone/bind":
             user = current_user(self)
             if not user:
                 self.send_json({"error": "请先登录"}, 401)
                 return
+                phone=data.get("phone", ""),
             data = read_body(self)
             ok, msg, masked = auth_db.bind_phone(
                 user["id"], data.get("phone", ""), data.get("password", "")

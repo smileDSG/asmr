@@ -424,7 +424,7 @@
     <p class="guest-line" id="guestBanner" style="display:none">数据只存在这台机器的浏览器里 · <a href="auth.html?from=me.html">登录后跨设备同步</a></p>
     <p class="guest-line" id="recoveryBar" style="display:none"><span id="phoneStatusText">身份手机未绑定</span> · <a href="javascript:void(0)" id="bindPhoneBtn">绑定手机号</a> · <a href="javascript:void(0)" id="rotateRecBtn">生成 / 重置恢复码</a></p>
     <div id="phoneBindBox" style="display:none;margin-top:12px;padding:14px 16px;border-radius:14px;background:rgba(233,183,131,0.07);border:1px solid rgba(233,183,131,0.2);text-align:left">
-      <div style="font-size:12px;color:#e6cca6;line-height:1.65;margin-bottom:10px">绑定手机号作为身份验证凭证（暂不发短信验证码，加密存库）。忘记恢复码时，可凭账号 + 手机号重新获取恢复码。</div>
+      <div style="font-size:12px;color:#e6cca6;line-height:1.65;margin-bottom:10px">绑定手机号作为身份验证凭证（暂不发短信验证码，加密存库）。忘记密码时，可凭账号和绑定手机号直接重置密码。</div>
       <input type="tel" inputmode="numeric" maxlength="11" class="y-input" id="mePhoneInput" placeholder="请输入 11 位手机号">
       <div id="mePhonePwdRow" style="display:none">
         <input type="password" class="y-input" id="mePhonePwdInput" placeholder="请输入当前登录密码以确认更换" style="margin-top:8px">
@@ -436,7 +436,7 @@
       </div>
     </div>
     <div id="recKeyBox" style="display:none;margin-top:12px;padding:14px 16px;border-radius:14px;background:rgba(233,183,131,0.07);border:1px solid rgba(233,183,131,0.2);text-align:left">
-      <div style="font-size:12px;color:#e6cca6;line-height:1.65;margin-bottom:10px">⚠ 提示：此恢复码仅显示这一次，收起后无法再查看；忘记或用完后可凭绑定的手机号重新获取。</div>
+      <div style="font-size:12px;color:#e6cca6;line-height:1.65;margin-bottom:10px">⚠ 提示：此恢复码仅显示这一次，收起后无法再查看；遗失或用完后可在此重新生成。</div>
       <div id="recCodeResult" style="font-family:monospace;font-size:18px;letter-spacing:0.14em;color:#efe3d2;background:rgba(5,3,10,0.65);padding:10px 12px;border-radius:10px;text-align:center;margin-bottom:10px;user-select:all"></div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <button type="button" class="y-btn-ghost" id="meRecCopyBtn" style="flex:1;min-width:90px">复制恢复码</button>
