@@ -244,6 +244,14 @@ def _resolve_fingerprinted_asset(full, rel):
     return full, ""
 
 
+def _is_client_gone(ex):
+    """客户端主动断开（关标签、刷新、取消请求）或传输超时时写 socket 会收到 RST/EPIPE/ETIMEDOUT。
+    这不是服务端错误，不记 500、不告警、不打印栈。"""
+    if isinstance(ex, (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError)):
+        return True
+    return isinstance(ex, OSError) and ex.errno in (32, 103, 104, 110, 10053, 10054, 10060)
+
+
 def serve_static(handler, path):
     # 只服务 product_site 里的文件；API 路径不在这里处理。
     # 拆出查询串（?v=12 这类版本号），缓存策略要看它。
@@ -359,7 +367,7 @@ def serve_static(handler, path):
             pass
 
 
-def _stream_audio_file(handler, fpath, ctype, restricted=False):
+def _stream_audio_file(handler, fpath, ctype, restricted=False, extra_headers=None):
     """流式发送音频文件并支持 Range 分片（限制开放式 Range 单次最大 512KB，避免弱网/代理长连接超时）。"""
     t0 = time.monotonic()
     total = os.path.getsize(fpath)
@@ -414,6 +422,9 @@ def _stream_audio_file(handler, fpath, ctype, restricted=False):
         handler.send_header("Cache-Control", "public, max-age=86400")
     if is_partial:
         handler.send_header("Content-Range", f"bytes {start}-{end}/{total}")
+    if extra_headers:
+        for hk, hv in extra_headers:
+            handler.send_header(hk, hv)
     handler.send_header("Content-Length", str(length))
     handler.end_headers()
 
@@ -1109,6 +1120,7 @@ PLAY_CACHE_MAX_AGE = 7 * 86400
 WEB_ASSET_DIR = os.path.join(OUT_DIR, "web_assets")
 WEB_ASSET_THRESHOLD = 1400 * 1024
 WEB_ASSET_SECONDS = 60
+PREVIEW_ASSET_SECONDS = 15.0
 WEB_ASSET_CACHE_MAX_FILES = 80
 WEB_ASSET_CACHE_MAX_BYTES = 120 * 1024 * 1024
 WEB_ASSET_CACHE_MAX_AGE = 30 * 86400
@@ -1117,6 +1129,7 @@ WEB_ASSET_CACHE_MAX_AGE = 30 * 86400
 _KEY_LOCKS_GUARD = threading.Lock()
 _PLAY_KEY_LOCKS = {}
 _WEB_ASSET_KEY_LOCKS = {}
+_PREVIEW_ASSET_KEY_LOCKS = {}
 AUDIO_WORK_SEMAPHORE = threading.BoundedSemaphore(max(2, min(4, os.cpu_count() or 2)))
 
 
@@ -1256,6 +1269,85 @@ def _get_web_asset_path(rel, orig_path):
             except OSError:
                 pass
     return orig_path
+
+
+def _preview_asset_cache_path(rel, st, ext=".mp3"):
+    digest = hashlib.md5(
+        f"p15|{rel}|{int(st.st_mtime)}|{st.st_size}".encode("utf-8")
+    ).hexdigest()[:16]
+    return os.path.join(WEB_ASSET_DIR, f"p15_{digest}{ext}")
+
+
+def _get_preview_asset_path(rel, orig_path, max_seconds=PREVIEW_ASSET_SECONDS):
+    """生成并缓存 <= max_seconds 秒的柔和淡入淡出试听片段（fail-closed：失败返回 None，绝不泄露完整母带）。"""
+    try:
+        st = os.stat(orig_path)
+    except OSError:
+        return None
+    if st.st_size <= 0:
+        return None
+
+    cached_mp3 = _preview_asset_cache_path(rel, st, ".mp3")
+    cached_wav = _preview_asset_cache_path(rel, st, ".wav")
+    for cand in (cached_mp3, cached_wav):
+        if os.path.isfile(cand) and os.path.getsize(cand) > 0:
+            _touch_cache_file(cand)
+            return cand
+
+    key_lock = _get_key_lock(_PREVIEW_ASSET_KEY_LOCKS, cached_mp3)
+    with key_lock:
+        for cand in (cached_mp3, cached_wav):
+            if os.path.isfile(cand) and os.path.getsize(cand) > 0:
+                _touch_cache_file(cand)
+                return cand
+        os.makedirs(WEB_ASSET_DIR, exist_ok=True)
+        tmp = os.path.join(
+            WEB_ASSET_DIR,
+            f".p15_{os.path.basename(cached_mp3)}.{secrets.token_hex(4)}.tmp",
+        )
+        try:
+            with AUDIO_WORK_SEMAPHORE:
+                import numpy as np
+
+                data, sr = executor.read_audio(orig_path, max_seconds=max_seconds)
+                if data is None or sr is None or int(sr) <= 0 or len(data) <= 0:
+                    return None
+                sr = int(sr)
+                max_frames = max(1, int(round(sr * float(max_seconds))))
+                seg = np.asarray(data[:max_frames], dtype="float32").copy()
+                n = len(seg)
+                if n <= 0:
+                    return None
+                fi = min(int(sr * 0.15), n // 4)
+                fo = min(int(sr * 1.2), max(1, n // 4))
+                if seg.ndim == 2:
+                    if fi > 0:
+                        seg[:fi] *= np.linspace(0.0, 1.0, fi, dtype="float32")[:, None]
+                    if fo > 0:
+                        seg[-fo:] *= np.linspace(1.0, 0.0, fo, dtype="float32")[:, None]
+                else:
+                    if fi > 0:
+                        seg[:fi] *= np.linspace(0.0, 1.0, fi, dtype="float32")
+                    if fo > 0:
+                        seg[-fo:] *= np.linspace(1.0, 0.0, fo, dtype="float32")
+                fmt = executor.write_mp3(tmp, seg, sr)
+            if fmt == "mp3" and os.path.isfile(tmp) and os.path.getsize(tmp) > 0:
+                os.replace(tmp, cached_mp3)
+                _prune_web_asset_cache()
+                return cached_mp3
+            if fmt == "wav" and os.path.isfile(tmp) and os.path.getsize(tmp) > 0:
+                os.replace(tmp, cached_wav)
+                _prune_web_asset_cache()
+                return cached_wav
+        except Exception:
+            pass
+        finally:
+            if os.path.exists(tmp):
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+    return None
 
 
 def _find_cached_play(stem):
@@ -2718,6 +2810,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             self._handle_get(path)
         except Exception as ex:
+            if _is_client_gone(ex):
+                return
             traceback.print_exc()
             alerts.record_server_error(path, 500, repr(ex))
             if not getattr(self, "_response_started", False):
@@ -3326,6 +3420,35 @@ class Handler(BaseHTTPRequestHandler):
             if not rel:
                 self.send_json({"error": "素材不在白名单"}, 404)
                 return
+            fpath = os.path.join(BASE, rel)
+            if not os.path.exists(fpath):
+                self.send_json({"error": "素材文件缺失"}, 404)
+                return
+            preview_flag = (qs.get("preview", [""])[0] or "").strip()
+            if preview_flag == "1":
+                # 15 秒高能试听钩子：严格忽略 raw=1 防绕过，fail-closed 绝不泄露完整母带
+                prev_path = _get_preview_asset_path(rel, fpath, max_seconds=PREVIEW_ASSET_SECONDS)
+                if not prev_path:
+                    self.send_json(
+                        {"error": "试听片段暂不可用"},
+                        503,
+                        extra_headers=[("Cache-Control", "private, no-store")],
+                    )
+                    return
+                p_ext = os.path.splitext(prev_path)[1].lower()
+                p_ctype = (
+                    "audio/wav"
+                    if p_ext == ".wav"
+                    else ("audio/ogg" if p_ext == ".ogg" else "audio/mpeg")
+                )
+                _stream_audio_file(
+                    self,
+                    prev_path,
+                    p_ctype,
+                    restricted=False,
+                    extra_headers=[("X-Yexi-Preview", "15s")],
+                )
+                return
             is_premium = sound_catalog.tier_of(rel) != "free"
             if is_premium:
                 q_status = _get_quota_status(self)
@@ -3343,10 +3466,6 @@ class Handler(BaseHTTPRequestHandler):
                         ],
                     )
                     return
-            fpath = os.path.join(BASE, rel)
-            if not os.path.exists(fpath):
-                self.send_json({"error": "素材文件缺失"}, 404)
-                return
             raw_flag = (qs.get("raw", [""])[0] or "").strip()
             serve_path = fpath if raw_flag == "1" else _get_web_asset_path(rel, fpath)
             ext = os.path.splitext(serve_path)[1].lower()
@@ -3455,6 +3574,8 @@ class Handler(BaseHTTPRequestHandler):
             if not getattr(self, "_response_started", False):
                 self.send_json({"error": "请求长度格式不对"}, 400, _alert=False)
         except Exception as ex:
+            if _is_client_gone(ex):
+                return
             traceback.print_exc()
             alerts.record_server_error(path, 500, repr(ex))
             if not getattr(self, "_response_started", False):

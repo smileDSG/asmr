@@ -1,9 +1,18 @@
 // 夜息 · 付费墙
 // 依赖 auth_ui.js（yGet / yPost / yToken / yNeedLogin）
-// 任何页面引入本文件后，调 yexiPayWall("day3") 即可弹出商品墙。
+// 任何页面引入本文件后，调 yexiPayWall("trial3") 即可弹出商品墙。
 
 var yPayCache = null;
 var yPayPending = false;
+
+function yPayEsc(s) {
+  return String(s == null ? "" : s)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
 
 function yPayMoney(cents) {
   var yuan = Math.floor(cents / 100);
@@ -77,15 +86,16 @@ function yPayCardHtml(p, hot) {
   return ''
     + '<div class="ypay-card' + (hot ? " hot" : "") + '">'
     + '<div class="ypay-info">'
-    + '<div class="ypay-name">' + p.name + '</div>'
-    + '<div class="ypay-note">' + p.short + ' · ' + p.note + '</div>'
+    + '<div class="ypay-name">' + yPayEsc(p.name) + '</div>'
+    + '<div class="ypay-note">' + yPayEsc(p.short) + ' · ' + yPayEsc(p.note) + '</div>'
     + '</div>'
-    + '<div class="ypay-price">¥' + p.price + '</div>'
-    + '<button class="ypay-btn" type="button" data-pid="' + p.id + '" data-price="' + p.price + '" data-name="' + p.name + '">带走</button>'
+    + '<div class="ypay-price">¥' + yPayEsc(p.price) + '</div>'
+    + '<button class="ypay-btn" type="button" data-pid="' + yPayEsc(p.id) + '" data-price="' + yPayEsc(p.price) + '" data-name="' + yPayEsc(p.name) + '">带走</button>'
     + '</div>';
 }
 
 function yexiPayWall(productId) {
+  productId = productId || "trial3";
   if (!yToken()) {
     if (window.yNeedLogin) {
       var page = location.pathname.split("/").pop() || "index.html";
@@ -128,7 +138,7 @@ function yexiPayWall(productId) {
     var html = "";
     for (var i = 0; i < d.products.length; i++) {
       var p = d.products[i];
-      html += yPayCardHtml(p, p.id === productId);
+      html += yPayCardHtml(p, p.id === productId || d.products.length === 1);
     }
     list.innerHTML = html;
     if (d.mode === "mock") {
@@ -214,18 +224,18 @@ function yPayShowQr(d) {
     body = ''
       + '<div class="ypay-title">正在打开支付宝…</div>'
       + '<div class="ypay-sub" id="yQrStatus">如果没有自动跳转，点下面的按钮</div>'
-      + '<a class="ypay-btn" style="display:inline-block;text-decoration:none" href="' + d.pay_url + '">打开支付宝付款</a>';
+      + '<a class="ypay-btn" style="display:inline-block;text-decoration:none" href="' + yPayEsc(d.pay_url) + '">打开支付宝付款</a>';
   } else {
     body = ''
       + '<div class="ypay-title">扫码付款</div>'
-      + '<div class="ypay-sub" id="yQrStatus">用支付宝扫下面的码，付 ¥' + (d.price || "") + '</div>'
+      + '<div class="ypay-sub" id="yQrStatus">用支付宝扫下面的码，付 ¥' + yPayEsc(d.price || "") + '</div>'
       + '<div style="text-align:center;margin:10px 0">'
-      + '<img src="' + (d.qr_code || "") + '" alt="付款二维码" style="width:200px;height:200px;border-radius:12px;background:#fff">'
+      + '<img src="' + yPayEsc(d.qr_code || "") + '" alt="付款二维码" style="width:200px;height:200px;border-radius:12px;background:#fff">'
       + '</div>';
   }
   mask.innerHTML = ''
     + '<div class="ypay-sheet">'
-    + '<div class="ypay-head"><div class="ypay-title" style="font-size:15px">' + (d.product_name || "夜息") + '</div>'
+    + '<div class="ypay-head"><div class="ypay-title" style="font-size:15px">' + yPayEsc(d.product_name || "夜息") + '</div>'
     + '<button class="ypay-close" type="button" aria-label="关闭">×</button></div>'
     + body
     + '<div class="ypay-foot" id="yQrFoot">付完后这里会自动解锁，不用回来点</div>'

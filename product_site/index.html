@@ -873,24 +873,79 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  /* 需要解锁全库的素材：柔暗处理，右侧轻量「全库」提示 */
+  /* 需要解锁全库的素材：支持 15 秒高能试听钩子，试听时暖金描边 */
   .lib-item.locked {
-    opacity: 0.48;
-    background: rgba(255, 255, 255, 0.025);
+    opacity: 0.78;
+    background: rgba(255, 255, 255, 0.03);
   }
   .lib-item.locked:hover {
-    opacity: 0.72;
+    opacity: 0.96;
+  }
+  .lib-item.locked.previewing {
+    opacity: 1;
+    background: rgba(233, 183, 131, 0.14);
+    box-shadow: inset 0 0 0 1px rgba(233, 183, 131, 0.58);
   }
   .lib-item .li-lock {
     position: static;
     flex: 0 0 auto;
-    font-size: 12px;
+    font-size: 11px;
     line-height: 1;
-    padding: 0;
-    border-radius: 0;
-    color: rgba(233, 183, 131, 0.68);
+    padding: 4px 7px;
+    border-radius: 999px;
+    color: rgba(233, 183, 131, 0.92);
+    background: rgba(233, 183, 131, 0.12);
+    border: 1px solid rgba(233, 183, 131, 0.28);
+    letter-spacing: 0.03em;
+    white-space: nowrap;
+  }
+  .lib-item.locked.previewing .li-lock {
+    color: #1a1208;
+    background: rgba(233, 183, 131, 0.95);
+    border-color: rgba(233, 183, 131, 0.95);
+  }
+  .locked-preview-bar {
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin: 10px 0 6px;
+    padding: 9px 12px;
+    border-radius: 12px;
+    background: rgba(233, 183, 131, 0.08);
+    border: 1px solid rgba(233, 183, 131, 0.3);
+    color: rgba(242, 239, 233, 0.92);
+    font-size: 12px;
+    line-height: 1.45;
+  }
+  .locked-preview-bar.show {
+    display: flex;
+  }
+  .locked-preview-bar .lpb-text {
+    flex: 1;
+    min-width: 0;
+  }
+  .locked-preview-bar .lpb-btn {
+    flex: 0 0 auto;
+    border: none;
+    border-radius: 8px;
+    padding: 6px 11px;
+    background: rgba(233, 183, 131, 0.92);
+    color: #1a1208;
+    font-size: 12px;
+    font-family: inherit;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .locked-preview-bar .lpb-close {
+    flex: 0 0 auto;
+    border: none;
     background: none;
-    letter-spacing: 0.04em;
+    color: rgba(236, 228, 248, 0.55);
+    font-size: 15px;
+    line-height: 1;
+    cursor: pointer;
+    padding: 0 2px;
   }
   .lib-item.on {
     background: rgba(233, 183, 131, 0.17);
@@ -2054,6 +2109,12 @@
 
           <div class="lib-grid" id="layeredLibrary"></div>
 
+          <div class="locked-preview-bar" id="lockedPreviewBar" role="status" aria-live="polite">
+            <span class="lpb-text" id="lockedPreviewText"></span>
+            <button type="button" class="lpb-btn" id="lockedPreviewUnlock">¥0.99 解锁</button>
+            <button type="button" class="lpb-close" id="lockedPreviewClose" aria-label="关闭提示">×</button>
+          </div>
+
           <div class="lib-summary-line">
             <span class="lib-pager-info" id="libSummaryText">全库素材 · 可点击直接叠加或取消</span>
             <span class="lib-pager-btns">
@@ -2180,7 +2241,7 @@
 <div class="tabbar"></div>
 
 <script src="auth_ui.js?v=9dc0a4c36a6d"></script>
-<script src="pay_ui.js?v=b4bcd4fc893a"></script>
+<script src="pay_ui.js?v=542858d627a3"></script>
 <script src="yexi_shell.js?v=2517923cb20d"></script>
 <script src="yexi_catalog.js?v=e764d8eaddfe"></script>
 <script src="yexi_mixer.js?v=91dec4313cd3"></script>
@@ -3558,6 +3619,149 @@ function renderAiPicks() {
 // 拿不到分层信息时一律按免费处理，宁可少收钱，也不能把免费用户锁在门外。
 var yTierMap = {};
 var yUnlocked = false;
+var yLockedPreviewAudio = null;
+var yLockedPreviewToken = 0;
+var yLockedPreviewPath = "";
+var yLockedPreviewName = "";
+var yLockedPreviewRemain = 0;
+var yLockedPreviewTimer = null;
+var yLockedPreviewSafety = null;
+
+function setLockedPreviewBar(text, showUnlock) {
+  var bar = document.getElementById("lockedPreviewBar");
+  var txt = document.getElementById("lockedPreviewText");
+  var btn = document.getElementById("lockedPreviewUnlock");
+  if (!bar || !txt) return;
+  if (!text) {
+    bar.classList.remove("show");
+    txt.textContent = "";
+    return;
+  }
+  txt.textContent = text;
+  if (btn) btn.style.display = showUnlock === false ? "none" : "";
+  bar.classList.add("show");
+}
+
+function stopLockedPreview(barText, showUnlock) {
+  yLockedPreviewToken += 1;
+  if (yLockedPreviewTimer) {
+    clearInterval(yLockedPreviewTimer);
+    yLockedPreviewTimer = null;
+  }
+  if (yLockedPreviewSafety) {
+    clearTimeout(yLockedPreviewSafety);
+    yLockedPreviewSafety = null;
+  }
+  if (yLockedPreviewAudio) {
+    try {
+      yLockedPreviewAudio.onended = null;
+      yLockedPreviewAudio.onerror = null;
+      yLockedPreviewAudio.onplaying = null;
+      yLockedPreviewAudio.pause();
+      yLockedPreviewAudio.removeAttribute("src");
+      yLockedPreviewAudio.load();
+    } catch (e) {}
+    yLockedPreviewAudio = null;
+  }
+  yLockedPreviewPath = "";
+  yLockedPreviewName = "";
+  yLockedPreviewRemain = 0;
+  if (typeof barText === "string") {
+    setLockedPreviewBar(barText, showUnlock);
+  }
+  updateLockedPreviewBtns();
+}
+
+function updateLockedPreviewBtns() {
+  var nodes = document.querySelectorAll("#layeredLibrary .lib-item.locked");
+  for (var i = 0; i < nodes.length; i++) {
+    var el = nodes[i];
+    var p = el.getAttribute("data-path") || "";
+    var badge = el.querySelector(".li-lock");
+    var isOn = !!yLockedPreviewPath && p === yLockedPreviewPath;
+    el.classList.toggle("previewing", isOn);
+    if (badge) {
+      badge.textContent = isOn ? ("■ " + (yLockedPreviewRemain > 0 ? yLockedPreviewRemain + "s" : "试听中")) : "▶ 15s";
+    }
+  }
+}
+
+function toggleLockedPreview(s) {
+  if (!s || !s.path) return;
+  if (yLockedPreviewPath === s.path) {
+    stopLockedPreview("已停止试听「" + (s.name || "该素材") + "」· ¥0.99 解锁全库 41 段 30 天", true);
+    return;
+  }
+  stopLockedPreview(null);
+  var myToken = yLockedPreviewToken;
+  var fname = String(s.path).split("/").pop();
+  yLockedPreviewPath = s.path;
+  yLockedPreviewName = s.name || fname;
+  yLockedPreviewRemain = 15;
+  setLockedPreviewBar("正在加载「" + yLockedPreviewName + "」15 秒试听…", true);
+  updateLockedPreviewBtns();
+
+  var audio = new Audio();
+  audio.preload = "auto";
+  audio.src = "/api/asset?name=" + encodeURIComponent(fname) + "&preview=1";
+  yLockedPreviewAudio = audio;
+
+  function finishPreview(msg, showUnlock) {
+    if (myToken !== yLockedPreviewToken) return;
+    stopLockedPreview(msg, showUnlock);
+  }
+
+  audio.onplaying = function() {
+    if (myToken !== yLockedPreviewToken) return;
+    setLockedPreviewBar("正在试听「" + yLockedPreviewName + "」15 秒 · 喜欢的质感 ¥0.99 解锁全库", true);
+    if (yLockedPreviewTimer) clearInterval(yLockedPreviewTimer);
+    yLockedPreviewTimer = setInterval(function() {
+      if (myToken !== yLockedPreviewToken) return;
+      yLockedPreviewRemain = Math.max(0, yLockedPreviewRemain - 1);
+      updateLockedPreviewBtns();
+    }, 1000);
+  };
+
+  audio.onended = function() {
+    finishPreview("刚试听完「" + (s.name || fname) + "」15 秒 · ¥0.99 解锁全库 41 段 30 天", true);
+  };
+
+  audio.onerror = function() {
+    finishPreview("试听加载失败，请重试", false);
+  };
+
+  yLockedPreviewSafety = setTimeout(function() {
+    finishPreview("刚试听完「" + (s.name || fname) + "」15 秒 · ¥0.99 解锁全库 41 段 30 天", true);
+  }, 16500);
+
+  try {
+    var pr = audio.play();
+    if (pr && typeof pr.catch === "function") {
+      pr.catch(function() {
+        finishPreview("试听播放被拦截或加载失败，请再点一次重试", false);
+      });
+    }
+  } catch (e) {
+    finishPreview("试听加载失败，请重试", false);
+  }
+}
+
+(function bindLockedPreviewControls() {
+  var uBtn = document.getElementById("lockedPreviewUnlock");
+  if (uBtn) {
+    uBtn.onclick = function() {
+      stopLockedPreview(null);
+      if (typeof yexiPayWall === "function") yexiPayWall("trial3");
+    };
+  }
+  var cBtn = document.getElementById("lockedPreviewClose");
+  if (cBtn) {
+    cBtn.onclick = function() { stopLockedPreview("", false); };
+  }
+  window.addEventListener("pagehide", function() {
+    if (yLockedPreviewPath) stopLockedPreview("", false);
+  });
+})();
 
 function yTierOf(path) {
   var base = String(path || "").split("/").pop();
@@ -3574,6 +3778,7 @@ function loadTierMap() {
     }
     yTierMap = map;
     yUnlocked = !!d.unlocked;
+    if (yUnlocked) stopLockedPreview("", false);
     renderLayeredLibrary();
   }).catch(function() {});
 }
@@ -3649,18 +3854,20 @@ function renderLayeredLibrary() {
       var locked = !yUnlocked && yTierOf(s.path) === "premium";
       var btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "lib-item" + (active ? " on" : "") + (locked ? " locked" : "");
+      var isPreviewing = locked && !!yLockedPreviewPath && s.path === yLockedPreviewPath;
+      btn.className = "lib-item" + (active ? " on" : "") + (locked ? " locked" : "") + (isPreviewing ? " previewing" : "");
+      btn.setAttribute("data-path", s.path || "");
       btn.innerHTML =
         '<span class="li-ico y-thumb" style="background-image:url(' + (s.img || "img/moon-water.jpg") + ')"></span>' +
         '<span class="li-info">' +
           '<span class="li-name">' + yEscape(s.name) + '</span>' +
-          '<div class="li-state">' + (locked ? "解锁全库后可用" : yEscape(s.desc)) + '</div>' +
+          '<div class="li-state">' + (locked ? "可先试听 15 秒" : yEscape(s.desc)) + '</div>' +
         '</span>' +
         (locked
-          ? '<span class="li-lock">全库</span>'
+          ? '<span class="li-lock">' + (isPreviewing ? ("■ " + (yLockedPreviewRemain > 0 ? yLockedPreviewRemain + "s" : "试听中")) : "▶ 15s") + '</span>'
           : '<span class="li-check" aria-hidden="true">✓</span>');
       if (locked) {
-        btn.onclick = function() { yexiPayWall("trial3"); };
+        btn.onclick = function() { toggleLockedPreview(s); };
       } else {
         btn.onclick = function() { toggleLibrarySound(s); };
       }

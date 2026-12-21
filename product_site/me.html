@@ -129,6 +129,24 @@
 }
 .ent-box .ent-btn:hover{background:rgba(var(--y-warm-rgb),.12)}
 
+/* 我的耳朵档案摘要卡：首屏一眼可见「越用越懂你」 */
+.ear-summary-box{
+  margin-top:10px;padding:13px 15px;border-radius:12px;
+  border:1px solid rgba(255,255,255,.09);
+  background:rgba(255,255,255,.03);
+  display:flex;align-items:center;gap:12px;flex-wrap:wrap;
+}
+.ear-summary-box .es-main{flex:1;min-width:180px}
+.ear-summary-box .es-title{font-family:var(--y-serif);font-size:13.5px;color:#fbf7ff;letter-spacing:.06em}
+.ear-summary-box .es-desc{font-size:12px;color:var(--y-text-sub);margin-top:4px;line-height:1.6}
+.ear-summary-box .es-btn{
+  border:1px solid rgba(var(--y-warm-rgb),.36);border-radius:9px;
+  background:transparent;color:var(--y-warm);padding:7px 13px;
+  font-size:12px;font-family:inherit;cursor:pointer;white-space:nowrap;
+  text-decoration:none;display:inline-block;
+}
+.ear-summary-box .es-btn:hover{background:rgba(var(--y-warm-rgb),.12)}
+
 /* —— 分组标签 —— */
 .sub-tabs{
   display:flex;align-items:center;gap:22px;flex-wrap:wrap;
@@ -411,6 +429,14 @@
       </div>
       <button class="ent-btn" id="entBtn" type="button" style="display:none">解锁全库</button>
     </div>
+
+    <div class="ear-summary-box" id="earSummaryBox">
+      <div class="es-main">
+        <div class="es-title" id="earSumTitle">我的耳朵档案</div>
+        <div class="es-desc" id="earSumDesc">正在读取你的声音偏好记忆…</div>
+      </div>
+      <a class="es-btn" id="earSumAction" href="ear_test.html">开启盲测</a>
+    </div>
   </header>
 
   <!-- 编辑资料弹窗 -->
@@ -483,7 +509,7 @@
 <div class="tabbar"></div>
 
 <script src="auth_ui.js?v=9dc0a4c36a6d"></script>
-<script src="pay_ui.js?v=b4bcd4fc893a"></script>
+<script src="pay_ui.js?v=542858d627a3"></script>
 <script src="yexi_shell.js?v=2517923cb20d"></script>
 <script src="yexi_catalog.js?v=e764d8eaddfe"></script>
 <script src="feedback_ui.js?v=9f58a72ac862"></script>
@@ -1194,7 +1220,7 @@ function renderBorrowedTab(container) {
         '<div class="card-acts">' +
           '<button type="button" class="y-btn-ghost" id="play_star_' + yEscape(r.id) + '">' + (activePlayId === ("star_" + r.id) ? "暂停" : "试听") + '</button>' +
           (canRemix ? '<button type="button" class="y-btn-primary" id="remix_star_' + yEscape(r.id) + '">↻ Remix 微调</button>' : '') +
-          '<button type="button" class="btn-danger-ghost" id="unstar_' + yEscape(r.id) + '">移出夜藏</button>' +
+          '<button type="button" class="btn-danger-ghost" id="unstar_star_' + yEscape(r.id) + '">移出夜藏</button>' +
         '</div>' +
         '<div class="item-msg" id="msg_star_' + yEscape(r.id) + '"></div>' +
       '</div>';
@@ -1210,18 +1236,21 @@ function renderBorrowedTab(container) {
         : ySoundMeta(r.lead_path || (r.items && r.items[0] ? r.items[0].path : ""));
       var key = "star_" + r.id;
 
-      document.getElementById("play_" + key).onclick = function() {
-        var rSegCnt = r.segment_count || (Array.isArray(r.segments) ? r.segments.length : 0);
-        playRecipe(key, {
-          title: r.title,
-          postId: r.id,
-          usePostId: !isBuiltin && (r.items_locked || rSegCnt > 0),
-          items: r.items,
-          segments: r.segments,
-          img: lead.img,
-          accent: lead.accent
-        });
-      };
+      var playBtn = document.getElementById("play_" + key);
+      if (playBtn) {
+        playBtn.onclick = function() {
+          var rSegCnt = r.segment_count || (Array.isArray(r.segments) ? r.segments.length : 0);
+          playRecipe(key, {
+            title: r.title,
+            postId: r.id,
+            usePostId: !isBuiltin && (r.items_locked || rSegCnt > 0),
+            items: r.items,
+            segments: r.segments,
+            img: lead.img,
+            accent: lead.accent
+          });
+        };
+      }
 
       var rmxBtn = document.getElementById("remix_" + key);
       if (rmxBtn) {
@@ -1230,15 +1259,18 @@ function renderBorrowedTab(container) {
         };
       }
 
-      document.getElementById("unstar_" + key).onclick = function() {
-        if (yNeedLogin("给广场的配方投票", "me.html")) return;
-        var voted = readLocalJson(VOTED_KEY, {});
-        delete voted[r.id + ":borrow"];
-        writeLocalJson(VOTED_KEY, voted);
-        yPost("/api/community_vote", { recipe_id: r.id, tag: "borrow", delta: -1 })
-          .then(function() { loadHub(); })
-          .catch(function() { loadHub(); });
-      };
+      var unstarBtn = document.getElementById("unstar_" + key);
+      if (unstarBtn) {
+        unstarBtn.onclick = function() {
+          if (yNeedLogin("给广场的配方投票", "me.html")) return;
+          var voted = readLocalJson(VOTED_KEY, {});
+          delete voted[r.id + ":borrow"];
+          writeLocalJson(VOTED_KEY, voted);
+          yPost("/api/community_vote", { recipe_id: r.id, tag: "borrow", delta: -1 })
+            .then(function() { loadHub(); })
+            .catch(function() { loadHub(); });
+        };
+      }
     })(list[m]);
   }
 }
@@ -1525,12 +1557,81 @@ window.addEventListener("hashchange", function() {
   else if (!parts[0] && document.getElementById("listView").classList.contains("open")) closeListView();
 });
 
+function renderEarSummary() {
+  var titleEl = document.getElementById("earSumTitle");
+  var descEl = document.getElementById("earSumDesc");
+  var actEl = document.getElementById("earSumAction");
+  if (!titleEl || !descEl || !actEl) return;
+
+  var ep = (hubData && hubData.ear_profile) || readLocalJson(EAR_PROFILE_KEY, null);
+  var mem = (hubData && hubData.memory) || {};
+  var prefs = (mem && mem.preferences && typeof mem.preferences === "object") ? mem.preferences : {};
+  var goodCnt = parseInt(mem.good_count, 10) || 0;
+  var badCnt = parseInt(mem.bad_count, 10) || 0;
+  var prefKeys = Object.keys(prefs);
+  var hasProfile = !!(ep && ep.archetype_id);
+  var hasMemory = prefKeys.length > 0 || goodCnt > 0 || badCnt > 0;
+
+  if (!hasProfile && !hasMemory) {
+    titleEl.textContent = "我的耳朵档案 · 尚未建立";
+    descEl.textContent = "5 组 A/B 盲测，20 秒让 AI 记住你喜欢的声音。";
+    actEl.textContent = "开启盲测 →";
+    actEl.setAttribute("href", "ear_test.html");
+    actEl.onclick = null;
+    return;
+  }
+
+  var parts = [];
+  if (hasProfile) {
+    titleEl.textContent = "耳朵档案 · " + String(ep.archetype_name || "夜息聆听者");
+    var DIMS = [
+      { key: "warmth", label: "暖厚包裹" },
+      { key: "crisp", label: "清脆颗粒" },
+      { key: "space", label: "空间开阔" },
+      { key: "nature", label: "自然生机" },
+      { key: "immersion", label: "情境触发" }
+    ];
+    var scores = (ep.scores && typeof ep.scores === "object") ? ep.scores : {};
+    var ranked = [];
+    for (var i = 0; i < DIMS.length; i++) {
+      var rawVal = parseInt(scores[DIMS[i].key], 10);
+      var val = isNaN(rawVal) ? 50 : Math.max(0, Math.min(100, rawVal));
+      ranked.push({ label: DIMS[i].label, val: val });
+    }
+    ranked.sort(function(a, b) { return b.val - a.val; });
+    parts.push("偏爱：" + ranked[0].label + " " + ranked[0].val + "% / " + ranked[1].label + " " + ranked[1].val + "%");
+  } else {
+    titleEl.textContent = "我的耳朵档案 · 记忆已开启";
+  }
+
+  if (prefKeys.length > 0) {
+    var labels = [];
+    var maxL = Math.min(3, prefKeys.length);
+    for (var j = 0; j < maxL; j++) {
+      var pk = prefKeys[j];
+      labels.push(PREF_LABELS[pk] || pk);
+    }
+    parts.push(labels.join(" · "));
+  }
+  if (goodCnt > 0 || badCnt > 0) {
+    parts.push("满意 " + goodCnt + " 次 · 避坑 " + badCnt + " 次");
+  }
+  descEl.textContent = parts.join(" · ");
+  actEl.textContent = "查看档案 →";
+  actEl.setAttribute("href", "#ear");
+  actEl.onclick = function(ev) {
+    if (ev && ev.preventDefault) ev.preventDefault();
+    openListView("ear");
+  };
+}
+
 function loadHub() {
   yGet("/api/me/hub")
     .then(function(r) { return r.json(); })
     .then(function(d) {
       hubData = d || {};
       renderProfileHeader();
+      renderEarSummary();
       renderLibraryHome();
       // 有 #mine / #mine-saved / #borrowed / #ear 就直接进对应列表，否则停在分类首页
       var parts = (location.hash || "").replace("#", "").split("-");
@@ -1552,6 +1653,7 @@ function loadHub() {
         memory: {}
       };
       renderProfileHeader();
+      renderEarSummary();
       renderLibraryHome();
       renderActiveTab();
     });
