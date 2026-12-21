@@ -12,6 +12,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import sqlite3
 import threading
@@ -95,6 +96,8 @@ def init_db():
             username      TEXT UNIQUE NOT NULL,
             password_hash TEXT NOT NULL,
             recovery_hash TEXT NOT NULL DEFAULT '',
+            phone_hash    TEXT NOT NULL DEFAULT '',
+            phone_masked  TEXT NOT NULL DEFAULT '',
             created_at    REAL NOT NULL
         )
     """)
@@ -104,6 +107,14 @@ def init_db():
     if "recovery_hash" not in user_cols:
         conn.execute(
             "ALTER TABLE users ADD COLUMN recovery_hash TEXT NOT NULL DEFAULT ''"
+        )
+    if "phone_hash" not in user_cols:
+        conn.execute(
+            "ALTER TABLE users ADD COLUMN phone_hash TEXT NOT NULL DEFAULT ''"
+        )
+    if "phone_masked" not in user_cols:
+        conn.execute(
+            "ALTER TABLE users ADD COLUMN phone_masked TEXT NOT NULL DEFAULT ''"
         )
     if "display_name" not in user_cols:
         conn.execute(
@@ -324,6 +335,24 @@ def valid_password(password):
     return MIN_PASSWORD_LEN <= len(password) <= MAX_PASSWORD_LEN
 
 
+def _norm_phone(phone):
+    s = re.sub(r"[\s-]+", "", str(phone or "").strip())
+    if s.startswith("+86"):
+        s = s[3:]
+    elif s.startswith("86") and len(s) == 13:
+        s = s[2:]
+    return s
+
+
+def valid_phone(phone):
+    return bool(re.match(r"^1[3-9]\d{9}$", _norm_phone(phone)))
+
+
+def mask_phone(phone):
+    n = _norm_phone(phone)
+    return (n[:3] + "****" + n[-4:]) if len(n) == 11 else ""
+
+
 RECOVERY_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
 
 
@@ -338,7 +367,7 @@ def _norm_recovery_code(code):
     return raw
 
 
-def register_with_recovery(username, password):
+def register_with_recovery(username, password, phone=""):
     # 返回 (ok, message, recovery_code)
     username = (username or "").strip()
     if not valid_username(username):
@@ -346,24 +375,33 @@ def register_with_recovery(username, password):
     if not valid_password(password):
         return False, "密码需 8-128 位", ""
 
-    code = generate_recovery_code()
-    rec_hash = hash_password(_norm_recovery_code(code))
+    raw_phone = str(phone or "").strip()
+    if raw_phone:
+        if not valid_phone(raw_phone):
+            return False, "请输入正确的 11 位手机号", ""
+        norm_phone = _norm_phone(raw_phone)
+        phone_hash = hash_password(norm_phone)
+        phone_masked = mask_phone(norm_phone)
+    else:
+        phone_hash = ""
+        phone_masked = ""
+
     conn = connect()
     try:
         conn.execute(
-            "INSERT INTO users(username, password_hash, recovery_hash, created_at) VALUES(?,?,?,?)",
-            (username, hash_password(password), rec_hash, time.time()),
+            "INSERT INTO users(username, password_hash, recovery_hash, phone_hash, phone_masked, created_at) VALUES(?,?,?,?,?,?)",
+            (username, hash_password(password), "", phone_hash, phone_masked, time.time()),
         )
         conn.commit()
-        return True, "注册成功", code
+        return True, "注册成功", ""
     except sqlite3.IntegrityError:
         return False, "这个用户名已被占用", ""
     finally:
         conn.close()
 
 
-def register(username, password):
-    ok, msg, _ = register_with_recovery(username, password)
+def register(username, password, phone=""):
+    ok, msg, _ = register_with_recovery(username, password, phone=phone)
     return ok, msg
 
 
@@ -402,17 +440,122 @@ def reset_password_with_recovery(username, recovery_code, new_password):
             return False, generic, ""
 
         uid = row[0]
-        next_code = generate_recovery_code()
-        next_rec_hash = hash_password(_norm_recovery_code(next_code))
         conn.execute(
-            "UPDATE users SET password_hash=?, recovery_hash=? WHERE id=?",
-            (hash_password(new_password), next_rec_hash, uid),
+            "UPDATE users SET password_hash=?, recovery_hash='' WHERE id=?",
+            (hash_password(new_password), uid),
         )
         # 重置密码后清除旧会话，防旧设备继续保持登录
         conn.execute("DELETE FROM sessions WHERE user_id=?", (uid,))
         conn.execute("DELETE FROM login_attempts WHERE username=?", (username,))
         conn.commit()
-        return True, "密码已重置，请保存新的恢复码", next_code
+        return True, "密码已重置", ""
+    finally:
+        conn.close()
+
+
+def get_account_security(user_id):
+    if not user_id:
+        return None
+    conn = connect()
+    try:
+        row = conn.execute(
+            "SELECT phone_hash, phone_masked, recovery_hash FROM users WHERE id=?",
+            (int(user_id),),
+        ).fetchone()
+        if not row:
+            return None
+        return {
+            "has_phone": bool(row[0]),
+            "phone_masked": row[1] or "",
+            "has_recovery": bool(row[2]),
+        }
+    finally:
+        conn.close()
+
+
+def bind_phone(user_id, phone, current_password=""):
+    if not valid_phone(phone):
+        return False, "请输入正确的 11 位手机号", ""
+    norm = _norm_phone(phone)
+    conn = connect()
+    try:
+        row = conn.execute(
+            "SELECT password_hash, phone_hash FROM users WHERE id=?",
+            (int(user_id),),
+        ).fetchone()
+        if not row:
+            return False, "账号不存在", ""
+        if row[1] and not verify_password(current_password or "", row[0]):
+            return False, "更换手机号需验证当前登录密码", ""
+        p_hash = hash_password(norm)
+        masked = mask_phone(norm)
+        conn.execute(
+            "UPDATE users SET phone_hash=?, phone_masked=? WHERE id=?",
+            (p_hash, masked, int(user_id)),
+        )
+        conn.commit()
+        return True, "手机号已绑定", masked
+    finally:
+        conn.close()
+
+
+def admin_bind_phone(username, phone):
+    username = (username or "").strip()
+    if not valid_phone(phone):
+        return False, "请输入正确的 11 位手机号", ""
+    norm = _norm_phone(phone)
+    conn = connect()
+    try:
+        row = conn.execute(
+            "SELECT id FROM users WHERE username=?",
+            (username,),
+        ).fetchone()
+        if not row:
+            return False, "未找到该用户名", ""
+        p_hash = hash_password(norm)
+        masked = mask_phone(norm)
+        conn.execute(
+            "UPDATE users SET phone_hash=?, phone_masked=? WHERE id=?",
+            (p_hash, masked, row[0]),
+        )
+        conn.execute("DELETE FROM login_attempts WHERE username=?", (username,))
+        conn.commit()
+        return True, "已为该账号绑定手机号", masked
+    finally:
+        conn.close()
+
+
+def claim_recovery_code_by_phone(username, phone):
+    generic = "用户名或手机号不对"
+    username = (username or "").strip()
+    norm = _norm_phone(phone)
+    if not username or not norm:
+        return False, "请填好用户名和手机号", ""
+    if not valid_phone(norm):
+        return False, "请输入正确的 11 位手机号", ""
+
+    conn = connect()
+    try:
+        if is_locked(conn, username):
+            return False, "尝试次数太多，请 15 分钟后再试", ""
+        row = conn.execute(
+            "SELECT id, phone_hash FROM users WHERE username=?",
+            (username,),
+        ).fetchone()
+        if not row or not row[1] or not verify_password(norm, row[1]):
+            note_failed(conn, username)
+            return False, generic, ""
+
+        uid = row[0]
+        code = generate_recovery_code()
+        rec_hash = hash_password(_norm_recovery_code(code))
+        conn.execute(
+            "UPDATE users SET recovery_hash=? WHERE id=?",
+            (rec_hash, uid),
+        )
+        conn.execute("DELETE FROM login_attempts WHERE username=?", (username,))
+        conn.commit()
+        return True, "身份验证通过，已生成新的恢复码", code
     finally:
         conn.close()
 

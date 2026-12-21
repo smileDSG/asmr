@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>夜息 · DIY</title>
-<link rel="stylesheet" href="theme.css?v=328fbdb591b4">
+<link rel="stylesheet" href="theme.css?v=8e26708abfd3">
 <style>
   /* app 式布局：tab 壳固定顶部，内容区占满剩余屏幕自己滚。
      这样嵌入视图里的 fixed 抽屉才是贴屏幕底，而不是贴一张很高的 iframe 底。 */
@@ -350,7 +350,7 @@
 
 <script src="auth_ui.js?v=5ba281cb58f8"></script>
 <script src="yexi_shell.js?v=31ca97588133"></script>
-<script src="yexi_catalog.js?v=82aba2a4cd86"></script>
+<script src="yexi_catalog.js?v=0054c226e8dd"></script>
 <script>
 initAuthBar("diy.html");
 initYexiTabbar("diy.html");
@@ -689,7 +689,9 @@ syncTutorialChrome();
 
 // 子视图消息桥接：步骤轻反馈 + 「做底层」配方导入「做拼接」
 window.addEventListener("message", function(e) {
+  if (e.origin && location.origin && location.origin !== "null" && e.origin !== location.origin) return;
   if (!e.data || typeof e.data !== "object") return;
+  var targetOrigin = (location.origin && location.origin !== "null") ? location.origin : "*";
   if (e.data.type === "yexi-step-done") {
     if (!guideActive) return;
     var step = GUIDE_STEPS[guideIndex];
@@ -701,14 +703,17 @@ window.addEventListener("message", function(e) {
       updateGuideSeenUI(step);
     }
   } else if (e.data.type === "yexi-request-mix") {
-    try { paneMix.contentWindow.postMessage({ type: "yexi-get-mix" }, "*"); } catch (err) {}
+    try { paneMix.contentWindow.postMessage({ type: "yexi-get-mix" }, targetOrigin); } catch (err) {}
   } else if (e.data.type === "yexi-mix-reply") {
     try {
+      var safeTracks = Array.isArray(e.data.tracks)
+        ? e.data.tracks.filter(function(t) { return t && String(t.path || "").indexOf("local_") !== 0; })
+        : [];
       paneStitch.contentWindow.postMessage({
         type: "yexi-mix-data",
         title: e.data.title || "做底层配方",
-        tracks: Array.isArray(e.data.tracks) ? e.data.tracks : []
-      }, "*");
+        tracks: safeTracks
+      }, targetOrigin);
     } catch (err) {}
   }
 });

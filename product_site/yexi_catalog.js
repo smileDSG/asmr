@@ -983,6 +983,7 @@ function yEncodeMix(recipeObj) {
       var tr = srcTracks[i];
       if (!tr || !tr.path) continue;
       var base = String(tr.path).split("/").pop().split("\\").pop();
+      if (base.indexOf("local_") === 0) continue;
       var w = Math.max(0.05, Math.min(1, parseFloat(tr.weight) || 0.5));
       var pan = Math.max(-1, Math.min(1, parseFloat(tr.pan) || 0));
       var modeShort = tr.mode === "intermittent" ? "i" : "l";
@@ -995,6 +996,7 @@ function yEncodeMix(recipeObj) {
         Math.round(den * 100) / 100
       ]);
     }
+    if (compact.length === 0) return "";
     var payload = JSON.stringify({
       t: String(obj.title || "").slice(0, 40),
       k: compact
@@ -1025,7 +1027,7 @@ function yDecodeMix(encoded) {
       var row = data.k[i];
       if (!row || !row.length) continue;
       var base = String(row[0] || "").split("/").pop().split("\\").pop();
-      if (!base) continue;
+      if (!base || base.indexOf("local_") === 0) continue;
       var meta = ySoundMeta(base);
       var w = Math.max(0.05, Math.min(1, parseFloat(row[1]) || meta.defaultWeight || 0.5));
       var pan = Math.max(-1, Math.min(1, isNaN(parseFloat(row[2])) ? (meta.defaultPan || 0) : parseFloat(row[2])));

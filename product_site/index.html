@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>夜息 · DIY 声景工坊</title>
-<link rel="stylesheet" href="theme.css?v=328fbdb591b4">
+<link rel="stylesheet" href="theme.css?v=8e26708abfd3">
 <style>
   @media (min-width: 780px) {
     .studio-grid {
@@ -1944,18 +1944,54 @@
   body.guide-locked .y-modal-mask.open input,
   body.guide-locked .y-modal-mask.open textarea { pointer-events: auto !important; opacity: 1 !important; }
 
-  /* ===== 本机私密导入音频 / 视频 ===== */
-  .local-import-box {
-    margin-bottom: 14px;
-    padding: 12px 14px;
-    border-radius: 14px;
-    background: rgba(233, 183, 131, 0.06);
-    border: 1px dashed rgba(233, 183, 131, 0.28);
+  /* ===== 本机私密导入音频（低调折叠入口） ===== */
+  .local-import-collapse {
+    margin-top: 14px;
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.02);
+    border: 1px solid rgba(255, 255, 255, 0.05);
+    padding: 8px 12px;
     transition: border-color 0.25s ease, background 0.25s ease;
   }
-  .local-import-box.drag-over {
-    border-color: rgba(233, 183, 131, 0.78);
-    background: rgba(233, 183, 131, 0.14);
+  .local-import-collapse[open] {
+    background: rgba(255, 255, 255, 0.032);
+    border-color: rgba(255, 255, 255, 0.08);
+  }
+  .local-import-collapse[open].drag-over {
+    border-color: rgba(233, 183, 131, 0.45);
+    background: rgba(233, 183, 131, 0.06);
+  }
+  .local-import-summary {
+    cursor: pointer;
+    font-size: 12px;
+    color: var(--y-text-muted);
+    letter-spacing: 0.04em;
+    list-style: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    user-select: none;
+    transition: color 0.2s ease;
+  }
+  .local-import-summary:hover {
+    color: var(--y-text-sub);
+  }
+  .local-import-summary::-webkit-details-marker {
+    display: none;
+  }
+  .local-import-summary::after {
+    content: "▾";
+    color: var(--y-text-muted);
+    font-size: 11px;
+    opacity: 0.7;
+  }
+  .local-import-collapse[open] .local-import-summary::after {
+    content: "▴";
+  }
+  .local-import-body {
+    margin-top: 10px;
+    padding-top: 8px;
+    border-top: 1px solid rgba(255, 255, 255, 0.05);
   }
   .local-import-head {
     display: flex;
@@ -1964,30 +2000,29 @@
     gap: 10px;
     flex-wrap: wrap;
   }
-  .local-import-title {
-    font-size: 13.5px;
-    color: #fff3e2;
-    font-weight: 500;
-    letter-spacing: 0.04em;
-  }
   .local-import-btn {
-    border: 1px solid rgba(233, 183, 131, 0.42);
-    background: rgba(233, 183, 131, 0.16);
-    color: #fff6ea;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.05);
+    color: var(--y-text-sub);
     border-radius: 999px;
-    padding: 6px 14px;
-    font-size: 12.5px;
+    padding: 5px 12px;
+    font-size: 12px;
     cursor: pointer;
     font-family: inherit;
-    transition: background 0.2s ease, transform 0.15s ease;
+    transition: background 0.2s ease, color 0.2s ease, border-color 0.2s ease;
   }
-  .local-import-btn:hover { background: rgba(233, 183, 131, 0.28); }
-  .local-import-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+  .local-import-btn:hover {
+    background: rgba(255, 255, 255, 0.09);
+    border-color: rgba(255, 255, 255, 0.2);
+    color: var(--y-text);
+  }
+  .local-import-btn:disabled { opacity: 0.5; cursor: not-allowed; }
   .local-import-hint {
-    margin-top: 6px;
+    margin-top: 7px;
     font-size: 11.5px;
     color: var(--y-text-muted);
     line-height: 1.5;
+    opacity: 0.85;
   }
   .local-sound-list {
     display: flex;
@@ -2000,19 +2035,19 @@
     display: inline-flex;
     align-items: center;
     gap: 7px;
-    padding: 6px 10px 6px 12px;
+    padding: 5px 10px 5px 12px;
     border-radius: 999px;
-    background: rgba(255, 255, 255, 0.065);
-    border: 1px solid rgba(255, 255, 255, 0.1);
+    background: rgba(255, 255, 255, 0.055);
+    border: 1px solid rgba(255, 255, 255, 0.09);
     color: var(--y-text-sub);
-    font-size: 12.5px;
+    font-size: 12px;
     cursor: pointer;
     transition: background 0.2s ease, border-color 0.2s ease, color 0.2s ease;
   }
   .local-sound-chip.on {
-    background: rgba(233, 183, 131, 0.22);
-    border-color: rgba(233, 183, 131, 0.55);
-    color: #fff7eb;
+    background: rgba(233, 183, 131, 0.16);
+    border-color: rgba(233, 183, 131, 0.42);
+    color: #fff3e2;
   }
   .local-sound-del {
     border: none;
@@ -2183,16 +2218,6 @@
             <div class="ai-pick-list" id="aiPickList"></div>
           </div>
 
-          <div class="local-import-box" id="localImportBox">
-            <div class="local-import-head">
-              <span class="local-import-title">本机私密声音（可与雨声叠混）</span>
-              <button type="button" class="local-import-btn" id="localImportBtn">+ 导入音频 / 视频</button>
-              <input type="file" id="localFileInput" accept="audio/*,video/*" hidden>
-            </div>
-            <div class="local-import-hint" id="localImportHint">仅存本机浏览器、不上传服务器；支持 MP3 / WAV / M4A / MP4（可拖入，自动抽音轨无缝循环，不可发广场）</div>
-            <div class="local-sound-list" id="localSoundList"></div>
-          </div>
-
           <div class="lib-filter-bar" id="libFilterBar">
             <div class="lib-filter-chips" id="libFilterChips"></div>
             <span class="lib-pager-info" id="libPageInfo">本层共 0 项</span>
@@ -2215,6 +2240,19 @@
           </div>
 
           <div class="active-tray" id="activeTray"></div>
+
+          <details class="local-import-collapse" id="localImportBox">
+            <summary class="local-import-summary"><span id="localImportSummaryText">本机私密音频</span></summary>
+            <div class="local-import-body">
+              <div class="local-import-head">
+                <button type="button" class="local-import-btn" id="localImportBtn">选择本机音频</button>
+                <button type="button" class="quiet-link-btn" id="localClearBtn" style="display:none;">清空本机声音</button>
+                <input type="file" id="localFileInput" accept=".mp3,.wav,.m4a,.ogg,.aac,.flac,audio/mpeg,audio/wav,audio/x-wav,audio/mp4,audio/x-m4a,audio/ogg,audio/aac,audio/flac" hidden>
+              </div>
+              <div class="local-import-hint" id="localImportHint">仅限 MP3 / WAV / M4A / OGG / AAC / FLAC · 单条 ≤ 20MB 且 ≤ 15 分钟 · 本机加密存放，不上传且禁止导出/分享</div>
+              <div class="local-sound-list" id="localSoundList"></div>
+            </div>
+          </details>
         </div>
 
         <!-- Tab 2: 调参数（手风琴聚焦单轨精调 + 折叠微调） -->
@@ -2335,9 +2373,9 @@
 <script src="auth_ui.js?v=5ba281cb58f8"></script>
 <script src="pay_ui.js?v=fb0b5b9493ea"></script>
 <script src="yexi_shell.js?v=31ca97588133"></script>
-<script src="yexi_local_sounds.js?v=08ee616eea27"></script>
-<script src="yexi_catalog.js?v=82aba2a4cd86"></script>
-<script src="yexi_mixer.js?v=9b330c46213d"></script>
+<script src="yexi_local_sounds.js?v=563256f8b463"></script>
+<script src="yexi_catalog.js?v=0054c226e8dd"></script>
+<script src="yexi_mixer.js?v=fd0098b01394"></script>
 <script>
 var API = YEXI_API;
 // 被 DIY 顶部 tab 壳嵌进来时，外壳（顶栏/底栏/背景）由父页面提供
@@ -2456,7 +2494,9 @@ function focusDiyStep(step, hold) {
 if (IS_EMBEDDED) {
   // 切到另一个 tab 时暂停这边，避免两页同时出声；点创作路径时跳到对应控件
   window.addEventListener("message", function(e) {
+    if (e.origin && location.origin && location.origin !== "null" && e.origin !== location.origin) return;
     if (!e.data || typeof e.data !== "object") return;
+    var targetOrigin = (location.origin && location.origin !== "null") ? location.origin : "*";
     if (e.data.type === "yexi-pause") {
       try { if (typeof setPlaying === "function") setPlaying(false); } catch (err) {}
     } else if (e.data.type === "yexi-goto-step") {
@@ -2473,21 +2513,24 @@ if (IS_EMBEDDED) {
     } else if (e.data.type === "yexi-get-mix") {
       try {
         var payload = typeof currentItemsPayload === "function" ? currentItemsPayload() : [];
+        var safePayload = payload.filter(function(t) { return t && String(t.path || "").indexOf("local_") !== 0; });
         var tName = (typeof titleInputEl !== "undefined" && titleInputEl && titleInputEl.value.trim())
           ? titleInputEl.value.trim()
           : (typeof buildAutoTitle === "function" ? buildAutoTitle() : "夜息声景");
-        parent.postMessage({ type: "yexi-mix-reply", title: tName, tracks: payload }, "*");
+        parent.postMessage({ type: "yexi-mix-reply", title: tName, tracks: safePayload }, targetOrigin);
       } catch (err) {}
     }
   });
   // 把内容高度同步给父页面，让 iframe 不出现内部滚动条
   function yPostHeight() {
     try {
-      parent.postMessage({ type: "yexi-iframe-height", height: document.documentElement.scrollHeight }, "*");
+      var targetOrigin = (location.origin && location.origin !== "null") ? location.origin : "*";
+      parent.postMessage({ type: "yexi-iframe-height", height: document.documentElement.scrollHeight }, targetOrigin);
     } catch (e) {}
   }
   window.addEventListener("load", yPostHeight);
   window.addEventListener("message", function(e) {
+    if (e.origin && location.origin && location.origin !== "null" && e.origin !== location.origin) return;
     if (e.data && e.data.type === "yexi-measure") yPostHeight();
   });
   if (window.ResizeObserver) {
@@ -4077,6 +4120,7 @@ function renderSavedWorks() {
       for (var j = 0; j < trs.length; j++) {
         names.push(ySoundMeta(trs[j].path).name);
       }
+      var wHasLocal = hasLocalTracks(w.tracks || []);
       item.innerHTML =
         '<div class="work-meta">' +
           '<div class="work-title">' + yEscape(w.title || "我的夜息配方") + '</div>' +
@@ -4084,16 +4128,23 @@ function renderSavedWorks() {
         '</div>' +
         '<div class="work-btns">' +
           '<button type="button" class="work-act-btn" data-act="load">载入</button>' +
-          '<button type="button" class="work-act-btn" data-act="share">分享</button>' +
+          (wHasLocal ? '' : '<button type="button" class="work-act-btn" data-act="share">分享</button>') +
           '<button type="button" class="work-act-btn" data-act="del">删</button>' +
         '</div>';
       item.querySelector('[data-act="load"]').onclick = function() {
         loadTracks(w.tracks || [], true, w.title || "", w.id || "", true);
         showToast("已载入作品「" + (w.title || "夜息配方") + "」");
       };
-      item.querySelector('[data-act="share"]').onclick = function() {
-        copyShareUrl({ title: w.title || "", tracks: w.tracks || [] });
-      };
+      var shareActBtn = item.querySelector('[data-act="share"]');
+      if (shareActBtn) {
+        shareActBtn.onclick = function() {
+          if (hasLocalTracks(w.tracks || [])) {
+            showToast("包含本机私密声音，仅限本人收听，不能生成分享链接");
+            return;
+          }
+          copyShareUrl({ title: w.title || "", tracks: w.tracks || [] });
+        };
+      }
       item.querySelector('[data-act="del"]').onclick = function() {
         deleteWork(w.id);
       };
@@ -4241,7 +4292,10 @@ document.getElementById("randBtn").onclick = function() {
 
 document.getElementById("clearBtn").onclick = function() {
   isPlaying = false;
-  if (mixer) mixer.setPlaying(false);
+  if (mixer) {
+    mixer.setPlaying(false);
+    if (typeof mixer.clearLocalBuffers === "function") mixer.clearLocalBuffers();
+  }
   if (fallbackAudio) fallbackAudio.pause();
   tracks = [];
   currentWorkId = "";
@@ -4359,6 +4413,10 @@ document.getElementById("shareWorkBtn").onclick = function() {
 document.getElementById("postcardBtn").onclick = function() {
   var payloadTracks = currentItemsPayload();
   if (payloadTracks.length === 0) return;
+  if (hasLocalTracks(payloadTracks)) {
+    showToast("包含本机私密声音，暂不支持生成对外分享明信片");
+    return;
+  }
   var title = titleInputEl.value.trim() || buildAutoTitle();
   showToast("正在生成声音明信片…");
   yRenderPostcardPng({
@@ -4504,6 +4562,10 @@ publishModal.onclick = function(e) {
 document.getElementById("pubSubmitBtn").onclick = function() {
   var payloadTracks = currentItemsPayload();
   if (payloadTracks.length === 0) return;
+  if (hasLocalTracks(payloadTracks)) {
+    setPubStatus("包含本机私密声音，仅限本机个人收听，不能发到广场", true);
+    return;
+  }
   var title = document.getElementById("pubTitle").value.trim() || buildAutoTitle();
   var story = document.getElementById("pubStory").value.trim();
   var authorName = loggedUsername || document.getElementById("pubAuthor").value.trim();
@@ -4706,6 +4768,10 @@ document.getElementById("doExportWavBtn").onclick = function() {
   if (yNeedLogin("导出商用音频与授权凭证", "index.html")) return;
   var payloadTracks = currentItemsPayload();
   if (payloadTracks.length === 0) return;
+  if (hasLocalTracks(payloadTracks)) {
+    setExpStatus("包含本机私密声音，不可导出商用 WAV", true);
+    return;
+  }
   var btn = this;
   var rawTitle = titleInputEl.value.trim() || buildAutoTitle();
   var safeTitle = rawTitle.replace(/[\\/:*?"<>|]/g, "_") || "夜息声景";
@@ -4765,6 +4831,10 @@ document.getElementById("doExportWavBtn").onclick = function() {
 document.getElementById("doExportCertBtn").onclick = function() {
   var payloadTracks = currentItemsPayload();
   if (payloadTracks.length === 0) return;
+  if (hasLocalTracks(payloadTracks)) {
+    setExpStatus("包含本机私密声音，不可生成 CC0 商用导出凭证", true);
+    return;
+  }
   var rawTitle = titleInputEl.value.trim() || buildAutoTitle();
   var safeTitle = rawTitle.replace(/[\\/:*?"<>|]/g, "_") || "夜息声景";
   var certHtml = yBuildCommercialCertHtml({
@@ -5107,11 +5177,22 @@ if (drawerHandleBtn && mobileDrawerBox) {
   }
 }
 
-// ===== 本机私密导入音频 / 视频（IndexedDB，不上传服务器） =====
+// ===== 本机私密导入音频（IndexedDB 加密存储，不上传服务器） =====
+var LOCAL_DEFAULT_HINT = "仅限 MP3 / WAV / M4A / OGG / AAC / FLAC · 单条 ≤ 20MB 且 ≤ 15 分钟 · 本机加密存放，不上传且禁止导出/分享";
+
 function renderLocalSounds() {
   var box = document.getElementById("localSoundList");
-  if (!box || !window.YexiLocalSounds) return;
+  var summaryText = document.getElementById("localImportSummaryText");
+  var clearBtn = document.getElementById("localClearBtn");
+  if (!window.YexiLocalSounds) return;
   var list = window.YexiLocalSounds.getCachedList();
+  if (summaryText) {
+    summaryText.textContent = list.length > 0 ? ("本机私密音频 · " + list.length) : "本机私密音频";
+  }
+  if (clearBtn) {
+    clearBtn.style.display = list.length > 0 ? "inline-block" : "none";
+  }
+  if (!box) return;
   box.innerHTML = "";
   for (var i = 0; i < list.length; i++) {
     (function(meta) {
@@ -5151,35 +5232,38 @@ function handleLocalImportFiles(fileList) {
   var hint = document.getElementById("localImportHint");
   if (btn) {
     btn.disabled = true;
-    btn.textContent = "正在提取音轨…";
+    btn.textContent = "校验并加密中…";
   }
   var ctx = mixer ? mixer._ensureContext() : null;
   window.YexiLocalSounds.importFile(file, ctx).then(function(meta) {
     if (btn) {
       btn.disabled = false;
-      btn.textContent = "+ 导入音频 / 视频";
+      btn.textContent = "选择本机音频";
     }
     if (hint) {
-      hint.textContent = "已导入「" + meta.name + "」（" + meta.desc + "），仅存本机浏览器，不上传服务器";
+      hint.textContent = "已加密存入本机「" + meta.name + "」（" + meta.desc + "），不上传且禁止导出/分享";
     }
     renderLocalSounds();
     if (!hasTrack(meta.path)) {
       toggleLibrarySound(meta);
     }
-    showToast("已导入「" + meta.name + "」并自动无缝循环");
+    showToast("已加密导入「" + meta.name + "」并自动无缝循环");
   }).catch(function(err) {
     if (btn) {
       btn.disabled = false;
-      btn.textContent = "+ 导入音频 / 视频";
+      btn.textContent = "选择本机音频";
     }
-    showToast(err && err.message ? err.message : "导入失败，请换用常见音频或 MP4 视频");
+    if (hint) hint.textContent = LOCAL_DEFAULT_HINT;
+    showToast(err && err.message ? err.message : "导入失败，请换用常见音频文件");
   });
 }
 
 (function initLocalImportUI() {
   var btn = document.getElementById("localImportBtn");
+  var clearBtn = document.getElementById("localClearBtn");
   var inp = document.getElementById("localFileInput");
   var box = document.getElementById("localImportBox");
+  var hint = document.getElementById("localImportHint");
   if (!btn || !inp || !box) return;
 
   btn.onclick = function() {
@@ -5191,7 +5275,29 @@ function handleLocalImportFiles(fileList) {
       handleLocalImportFiles(this.files);
     }
   };
+  if (clearBtn) {
+    clearBtn.onclick = function() {
+      if (!window.YexiLocalSounds) return;
+      if (!window.confirm("清空当前账号在本机保存的所有私密声音？清空后无法恢复。")) return;
+      for (var i = tracks.length - 1; i >= 0; i--) {
+        if (tracks[i] && String(tracks[i].path || "").indexOf("local_") === 0) {
+          removeTrack(tracks[i].path);
+        }
+      }
+      if (mixer && typeof mixer.clearLocalBuffers === "function") mixer.clearLocalBuffers();
+      window.YexiLocalSounds.clearAll().then(function() {
+        if (hint) hint.textContent = LOCAL_DEFAULT_HINT;
+        renderLocalSounds();
+        renderStageNodes();
+        renderTracksUI();
+        showToast("已清空并销毁本机私密声音密钥");
+      }).catch(function(err) {
+        showToast(err && err.message ? err.message : "清空失败");
+      });
+    };
+  }
   box.addEventListener("dragover", function(e) {
+    if (!box.open) return;
     e.preventDefault();
     box.classList.add("drag-over");
   });
@@ -5199,13 +5305,27 @@ function handleLocalImportFiles(fileList) {
     box.classList.remove("drag-over");
   });
   box.addEventListener("drop", function(e) {
+    if (!box.open) return;
     e.preventDefault();
     box.classList.remove("drag-over");
     if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
       handleLocalImportFiles(e.dataTransfer.files);
     }
   });
+  window.addEventListener("pagehide", function() {
+    if (mixer && typeof mixer.clearLocalBuffers === "function") mixer.clearLocalBuffers();
+  });
 })();
+
+function loadLocalSoundsForOwner(ownerKey) {
+  if (!window.YexiLocalSounds) return;
+  window.YexiLocalSounds.setOwner(ownerKey);
+  window.YexiLocalSounds.listAll().then(function() {
+    renderLocalSounds();
+    renderStageNodes();
+    renderTracksUI();
+  }).catch(function() {});
+}
 
 // 初始化（旧 ?say=... 链接自动跳去 AI 配声页）
 if (new URLSearchParams(location.search).get("say")) {
@@ -5222,12 +5342,10 @@ if (new URLSearchParams(location.search).get("say")) {
   loadMemory();
   loadSavedWorks();
   loadAiPickedRecipes();
-  if (window.YexiLocalSounds) {
-    window.YexiLocalSounds.listAll().then(function() {
-      renderLocalSounds();
-      renderStageNodes();
-      renderTracksUI();
-    }).catch(function() {});
+
+  var guestOwnerKey = "g:" + (typeof yClientId === "function" ? yClientId() : "local");
+  if (!yToken()) {
+    loadLocalSoundsForOwner(guestOwnerKey);
   }
 
   var aiMoreBtn = document.getElementById("aiPicksMore");
@@ -5236,8 +5354,15 @@ if (new URLSearchParams(location.search).get("say")) {
   }
 
   yGet("/api/me").then(function(r) { return r.json(); }).then(function(d) {
-    if (d && d.logged_in && d.username) loggedUsername = d.username;
-  }).catch(function() {});
+    if (d && d.logged_in && d.username) {
+      loggedUsername = d.username;
+      loadLocalSoundsForOwner("u:" + d.username);
+    } else if (yToken()) {
+      loadLocalSoundsForOwner(guestOwnerKey);
+    }
+  }).catch(function() {
+    if (yToken()) loadLocalSoundsForOwner(guestOwnerKey);
+  });
 
   // 做底层也从空白声场开始：不自动套第一套模板，等用户自己挑声音或选模板
   applyMixFromHash();

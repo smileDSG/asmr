@@ -157,19 +157,19 @@ PRODUCTS = {
     "pro_once": {
         "id": "pro_once",
         "name": "夜息 · 商用单次导出",
-        "short": "1 次 1~30 分钟无损 WAV + CC0 溯源凭证",
+        "short": "1 次 30 秒~5 分钟无损 WAV + CC0 溯源凭证",
         "price_cents": 990,
-        "kind": "commercial",
+        "kind": "commercial_quota",
         "quota": 1,
         "days": 0,
-        "note": "按需导出 1 段 1~30 分钟无损 WAV + 凭证",
+        "note": "按需导出 1 段 30 秒~5 分钟无损 WAV + 凭证",
     },
     "pro_pack10": {
         "id": "pro_pack10",
         "name": "夜息 · 商用 10 次包",
         "short": "10 次商用导出 + CC0 溯源凭证",
         "price_cents": 2900,
-        "kind": "commercial",
+        "kind": "commercial_quota",
         "quota": 10,
         "days": 0,
         "note": "折合 ¥2.9/次 · 永久有效不过期",
@@ -400,11 +400,14 @@ def grant(out_trade_no, trade_no=""):
         auth_db.add_entitlement(order["user_id"], "gen_quota", p["quota"], 0)
         if expire_at > 0:
             auth_db.add_entitlement(order["user_id"], "full_library", 1, expire_at)
+    elif p["kind"] == "commercial_quota":
+        # 按次商用导出包：只叠加商用导出次数，不授予永久全库
+        auth_db.add_entitlement(order["user_id"], "commercial_quota", p["quota"], 0)
     else:
         auth_db.add_entitlement(order["user_id"], p["kind"], p["quota"], expire_at)
-        # 买了商用买断的人，当然也得能用全库素材，否则拿到授权却生成不了东西
+        # 买了商用授权的人，同期也能用全库素材，否则拿到授权却生成不了东西
         if p["kind"] == "commercial":
-            auth_db.add_entitlement(order["user_id"], "full", 1, 0)
+            auth_db.add_entitlement(order["user_id"], "full", 1, expire_at)
     print(
         "[pay] 入账 %s 用户%d %s +%d"
         % (out_trade_no, order["user_id"], p["kind"], p["quota"]),

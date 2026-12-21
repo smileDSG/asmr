@@ -1555,6 +1555,29 @@ def map_client_items(raw_items):
     return mapped
 
 
+def _contains_local_track(raw_items, raw_segments=None):
+    """检测请求体中是否夹带仅限本机收听的 local_* 音频标识（纵深防御）。"""
+    if isinstance(raw_items, list):
+        for it in raw_items:
+            if isinstance(it, dict):
+                base = os.path.basename(str(it.get("path", "") or "")).lower()
+                if base.startswith("local_"):
+                    return True
+    if isinstance(raw_segments, list):
+        for seg in raw_segments:
+            if not isinstance(seg, dict):
+                continue
+            seg_tracks = seg.get("tracks")
+            if seg_tracks is None:
+                seg_tracks = seg.get("items")
+            if _contains_local_track(seg_tracks):
+                return True
+    return False
+
+
+_LOCAL_TRACK_FORBIDDEN_MSG = "包含本机私密声音，仅限本机收听，不能上传、分享或服务端导出"
+
+
 def map_client_tracks(raw_items, allowed=None):
     # 把前端传入的声轨列表（含 weight / pan / mode / density）映射并校验到白名单
     # allowed 不是 None 时，越权的素材直接丢掉（免费用户拿不到付费层）
@@ -1832,6 +1855,14 @@ INITIAL_LINEAGE_EDITS = 3
 REFILL_LINEAGE_EDITS = 2
 _NOWPAY_LOCK = threading.Lock()
 _NOWPAY_INFLIGHT = {}
+_NOWPAY_COMM_INFLIGHT = {}
+
+NOWPAY_FULL_PRODUCTS = (
+    "sleep_week", "sleep_month", "sleep_year", "sleep_lifetime",
+    "pro_month", "pro_year", "day3", "month", "commercial",
+)
+NOWPAY_COMMERCIAL_UNLIMITED_PRODUCTS = ("pro_month", "pro_year", "commercial")
+NOWPAY_COMMERCIAL_QUOTA_PRODUCTS = ("pro_once", "pro_pack10")
 
 
 def _nowpay_products_info():
@@ -1858,7 +1889,14 @@ def _nowpay_products_info():
                             return ""
                         return "%.2f" % float(v)
 
-                    price_text = _price_of(opts[0])
+                    target_sku = str((info or {}).get("sku_id") or "").strip()
+                    matched_opt = None
+                    if target_sku:
+                        for o in opts:
+                            if str((o or {}).get("sku_id") or "").strip() == target_sku:
+                                matched_opt = o
+                                break
+                    price_text = _price_of(matched_opt or opts[0])
                     # 记下完整档位，将来多档位直接用
                     price_map = []
                     for o in opts:
@@ -1911,6 +1949,63 @@ def _nowpay_quota(buyer_id):
     }
 
 
+def _nowpay_consult_any(buyer_id, product_keys):
+    """按产品列表查询即刻收权益（purchase_consult），按 out_product_id 去重减少远程调用。"""
+    if not nowpay.ENABLED or not buyer_id:
+        return False
+    products = nowpay.products_config()
+    if not products:
+        return False
+    seen_pids = set()
+    for pk in product_keys:
+        info = products.get(pk)
+        if not info:
+            continue
+        out_pid = str(info.get("out_product_id") or "").strip()
+        if not out_pid or out_pid in seen_pids:
+            continue
+        seen_pids.add(out_pid)
+        try:
+            r = nowpay.purchase_consult(buyer_id, pk)
+            if str((r or {}).get("decision", "")).upper() == "ALLOW":
+                return True
+        except Exception as e:
+            print("[nowpay] 查权益失败(" + pk + ")：" + str(e)[:120], flush=True)
+    return False
+
+
+def _nowpay_commercial_quota(buyer_id):
+    """汇总即刻收商用按次导出包（pro_once / pro_pack10）余额，按 out_product_id 去重。"""
+    if not nowpay.ENABLED or not buyer_id:
+        return {"available": False, "remaining": 0, "product_key": ""}
+    products = nowpay.products_config()
+    if not products:
+        return {"available": False, "remaining": 0, "product_key": ""}
+    seen_pids = set()
+    any_ok = False
+    total_rem = 0
+    first_pk = ""
+    for pk in NOWPAY_COMMERCIAL_QUOTA_PRODUCTS:
+        info = products.get(pk)
+        if not info:
+            continue
+        out_pid = str(info.get("out_product_id") or "").strip()
+        if not out_pid or out_pid in seen_pids:
+            continue
+        seen_pids.add(out_pid)
+        try:
+            r = nowpay.quota_query(buyer_id, pk)
+            if str((r or {}).get("code", "")) == "10000":
+                any_ok = True
+                rem = max(0, int(r.get("remaining", 0) or 0))
+                total_rem += rem
+                if rem > 0 and not first_pk:
+                    first_pk = pk
+        except Exception as e:
+            print("[nowpay] 查商用次数余额失败(" + pk + ")：" + str(e)[:120], flush=True)
+    return {"available": any_ok, "remaining": total_rem, "product_key": first_pk}
+
+
 def _free_quota_keys(handler, user=None):
     """收集当前请求的免费额度维度键与每日上限（账号 + 设备ID + 来源IP）。"""
     keys = []
@@ -1952,15 +2047,18 @@ def _get_quota_status(handler, user=None):
     np_expire_at = 0
     buyer = str(user["id"]) if user else ""
     if buyer and nowpay.ENABLED and nowpay.products_config():
-        info = _nowpay_quota(buyer)
-        if info.get("available"):
-            np_raw = max(0, int(info.get("remaining", 0) or 0))
-        if np_raw > 0:
-            pay_window.mark_and_check(buyer)
-        np_window_active = pay_window.is_active(buyer)
-        np_expire_at = pay_window.expire_at_of(buyer) if np_window_active else 0
-        with _NOWPAY_LOCK:
-            np_avail = max(0, np_raw - _NOWPAY_INFLIGHT.get(buyer, 0))
+        if "trial3" in nowpay.products_config():
+            info = _nowpay_quota(buyer)
+            if info.get("available"):
+                np_raw = max(0, int(info.get("remaining", 0) or 0))
+            if np_raw > 0:
+                pay_window.mark_and_check(buyer)
+            np_window_active = pay_window.is_active(buyer)
+            np_expire_at = pay_window.expire_at_of(buyer) if np_window_active else 0
+            with _NOWPAY_LOCK:
+                np_avail = max(0, np_raw - _NOWPAY_INFLIGHT.get(buyer, 0))
+        if not unlimited and _nowpay_consult_any(buyer, NOWPAY_FULL_PRODUCTS):
+            unlimited = True
 
     paid_left = local_paid + np_avail
     unlocked = bool(unlimited or local_lib_active or np_window_active)
@@ -2990,6 +3088,21 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json({"need_login": True, "entitlements": {}, "quota": _get_quota_status(self)}, 401)
                 return
             ent = auth_db.list_entitlements(user["id"])
+            if nowpay.ENABLED and nowpay.products_config():
+                buyer = str(user["id"])
+                if not (ent.get("commercial") or {}).get("active") and _nowpay_consult_any(
+                    buyer, NOWPAY_COMMERCIAL_UNLIMITED_PRODUCTS
+                ):
+                    ent["commercial"] = {"quota": 1, "expire_at": 0, "active": True}
+                comm_np = _nowpay_commercial_quota(buyer)
+                if comm_np["remaining"] > 0:
+                    local_cq = ent.get("commercial_quota") or {}
+                    local_cq_val = int(local_cq.get("quota") or 0) if local_cq.get("active") else 0
+                    ent["commercial_quota"] = {
+                        "quota": local_cq_val + int(comm_np["remaining"]),
+                        "expire_at": 0,
+                        "active": True,
+                    }
             q_status = _get_quota_status(self, user=user)
             # 兼容前端旧结构：合并 full_library / gen_quota / 即刻收余额
             if q_status["unlocked"] and not (ent.get("full") or {}).get("active"):
@@ -3055,6 +3168,7 @@ class Handler(BaseHTTPRequestHandler):
                     "logged_in": user is not None,
                     "username": user["username"] if user else "",
                     "profile": auth_db.get_profile(user["id"]) if user else None,
+                    "security": auth_db.get_account_security(user["id"]) if user else None,
                 }
             )
 
@@ -3063,7 +3177,13 @@ class Handler(BaseHTTPRequestHandler):
             if not user:
                 self.send_json({"error": "请先登录"}, 401)
                 return
-            self.send_json({"ok": True, "profile": auth_db.get_profile(user["id"])})
+            self.send_json(
+                {
+                    "ok": True,
+                    "profile": auth_db.get_profile(user["id"]),
+                    "security": auth_db.get_account_security(user["id"]),
+                }
+            )
 
         elif path == "/api/memory":
             self.send_json(get_user_memory(current_user(self), self))
@@ -3328,6 +3448,7 @@ class Handler(BaseHTTPRequestHandler):
                     "ai_recipes": ai_recipes,
                     "ear_profile": valid_ep,
                     "profile": auth_db.get_profile(user["id"]) if user else None,
+                    "security": auth_db.get_account_security(user["id"]) if user else None,
                     "memory": get_user_memory(user, self),
                 }
             )
@@ -3432,6 +3553,9 @@ class Handler(BaseHTTPRequestHandler):
             name = qs.get("name", [""])[0]
             if not name or "/" in name or "\\" in name or ".." in name:
                 self.send_json({"error": "无效素材名"}, 400)
+                return
+            if name.lower().startswith("local_"):
+                self.send_json({"error": "本机私密声音仅限本机访问"}, 403)
                 return
             rel = find_relpath(name)
             if not rel:
@@ -3724,7 +3848,9 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/register":
             data = read_body(self)
             ok, msg, code = auth_db.register_with_recovery(
-                data.get("username", ""), data.get("password", "")
+                data.get("username", ""),
+                data.get("password", ""),
+                phone=data.get("phone", ""),
             )
             self.send_json(
                 {"ok": ok, "message": msg, "recovery_code": code},
@@ -3750,6 +3876,30 @@ class Handler(BaseHTTPRequestHandler):
                 return
             code = auth_db.rotate_recovery_code(user["id"])
             self.send_json({"ok": True, "recovery_code": code})
+
+        elif path == "/api/recovery_code/claim":
+            data = read_body(self)
+            ok, msg, code = auth_db.claim_recovery_code_by_phone(
+                data.get("username", ""), data.get("phone", "")
+            )
+            self.send_json(
+                {"ok": ok, "message": msg, "recovery_code": code},
+                200 if ok else 400,
+            )
+
+        elif path == "/api/phone/bind":
+            user = current_user(self)
+            if not user:
+                self.send_json({"error": "请先登录"}, 401)
+                return
+            data = read_body(self)
+            ok, msg, masked = auth_db.bind_phone(
+                user["id"], data.get("phone", ""), data.get("password", "")
+            )
+            self.send_json(
+                {"ok": ok, "message": msg, "phone_masked": masked},
+                200 if ok else 400,
+            )
 
         elif path == "/api/login":
             data = read_body(self)
@@ -3988,6 +4138,9 @@ class Handler(BaseHTTPRequestHandler):
             post_id = str(data.get("post_id") or "").strip()
             raw_segments = data.get("segments")
             raw_items = data.get("items", [])
+            if _contains_local_track(raw_items, raw_segments):
+                self.send_json({"error": _LOCAL_TRACK_FORBIDDEN_MSG}, 400)
+                return
             if post_id:
                 post = auth_db.get_community_post_raw(post_id)
                 if not post:
@@ -4058,6 +4211,9 @@ class Handler(BaseHTTPRequestHandler):
             recipe_id = str(data.get("recipe_id") or "").strip()
             raw_segments = data.get("segments")
             raw_items = data.get("items", [])
+            if _contains_local_track(raw_items, raw_segments):
+                self.send_json({"error": _LOCAL_TRACK_FORBIDDEN_MSG}, 400)
+                return
             viewer = current_user(self)
             if post_id:
                 post = auth_db.get_community_post_raw(post_id)
@@ -4147,11 +4303,13 @@ class Handler(BaseHTTPRequestHandler):
 
         elif path == "/api/recipes":
             data = read_body(self)
-            clean_segments = _clean_segments(data.get("segments"))
-
             raw_tracks = data.get("tracks")
             if raw_tracks is None:
                 raw_tracks = data.get("items", [])
+            if _contains_local_track(raw_tracks, data.get("segments")):
+                self.send_json({"error": _LOCAL_TRACK_FORBIDDEN_MSG}, 400)
+                return
+            clean_segments = _clean_segments(data.get("segments"))
             tracks = map_client_tracks(raw_tracks)
             if not tracks and clean_segments:
                 clean_tracks = [dict(t) for t in clean_segments[0]["tracks"]]
@@ -4361,10 +4519,13 @@ class Handler(BaseHTTPRequestHandler):
             if not require_login(self, "把配方发到广场"):
                 return
             data = read_body(self)
-            clean_segments = _clean_segments(data.get("segments"))
             raw_tracks = data.get("tracks")
             if raw_tracks is None:
                 raw_tracks = data.get("items", [])
+            if _contains_local_track(raw_tracks, data.get("segments")):
+                self.send_json({"error": _LOCAL_TRACK_FORBIDDEN_MSG}, 400)
+                return
+            clean_segments = _clean_segments(data.get("segments"))
             tracks = map_client_tracks(raw_tracks)
             if not tracks and clean_segments:
                 seen_rel = set()
@@ -4556,25 +4717,16 @@ class Handler(BaseHTTPRequestHandler):
             user = require_login(self, "导出商用音频与授权凭证")
             if not user:
                 return
-            # 商用买断是「一次购买、永久可用」，只校验资格，不扣次数
-            ent = auth_db.list_entitlements(user["id"]).get("commercial")
-            if not ent or not ent.get("active"):
-                self.send_json(
-                    {
-                        "error": "商用导出需要先购买商用授权",
-                        "need_pay": True,
-                        "product_id": "commercial",
-                        "products": pay.public_products(),
-                    },
-                    402,
-                )
-                return
             import io
 
+            # 先校验参数，避免非法配方白扣次数
             data = read_body(self)
             raw_tracks = data.get("items")
             if raw_tracks is None:
                 raw_tracks = data.get("tracks", [])
+            if _contains_local_track(raw_tracks, data.get("segments")):
+                self.send_json({"error": _LOCAL_TRACK_FORBIDDEN_MSG}, 400)
+                return
             items = map_client_tracks(raw_tracks)
             if not items:
                 self.send_json({"error": "配方里没有可用素材"}, 400)
@@ -4586,10 +4738,107 @@ class Handler(BaseHTTPRequestHandler):
             if sec not in (30, 180, 300):
                 sec = 30
 
-            mix, sr = render(items, sec)
-            buf = io.BytesIO()
-            executor.write_wav(buf, mix, sr)
-            body = buf.getvalue()
+            # 校验授权来源：本地包期/买断 -> 即刻收包期/买断 -> 本地按次包 -> 即刻收按次包
+            buyer = str(user["id"])
+            ent_all = auth_db.list_entitlements(user["id"])
+            ent_comm = ent_all.get("commercial")
+            auth_source = ""
+            np_pk = ""
+            np_req_no = ""
+            if ent_comm and ent_comm.get("active"):
+                auth_source = "unlimited"
+            elif nowpay.ENABLED and nowpay.products_config() and _nowpay_consult_any(
+                buyer, NOWPAY_COMMERCIAL_UNLIMITED_PRODUCTS
+            ):
+                auth_source = "unlimited"
+            elif auth_db.consume_entitlement(user["id"], "commercial_quota", 1):
+                auth_source = "local_quota"
+            elif nowpay.ENABLED and nowpay.products_config():
+                with _NOWPAY_LOCK:
+                    comm_np = _nowpay_commercial_quota(buyer)
+                    inflight = _NOWPAY_COMM_INFLIGHT.get(buyer, 0)
+                    if comm_np["remaining"] - inflight >= 1 and comm_np["product_key"]:
+                        _NOWPAY_COMM_INFLIGHT[buyer] = inflight + 1
+                        auth_source = "nowpay_quota"
+                        np_pk = comm_np["product_key"]
+                        np_req_no = nowpay.new_consume_request_no()
+
+            if not auth_source:
+                self.send_json(
+                    {
+                        "error": "商用导出需要先购买商用授权或单次导出包",
+                        "need_pay": True,
+                        "product_id": "pro_once",
+                        "products": pay.public_products(),
+                    },
+                    402,
+                )
+                return
+
+            try:
+                mix, sr = render(items, sec)
+                buf = io.BytesIO()
+                executor.write_wav(buf, mix, sr)
+                body = buf.getvalue()
+            except Exception:
+                if auth_source == "local_quota":
+                    auth_db.refund_entitlement(user["id"], "commercial_quota", 1)
+                elif auth_source == "nowpay_quota":
+                    with _NOWPAY_LOCK:
+                        cur = _NOWPAY_COMM_INFLIGHT.get(buyer, 0)
+                        if cur <= 1:
+                            _NOWPAY_COMM_INFLIGHT.pop(buyer, None)
+                        else:
+                            _NOWPAY_COMM_INFLIGHT[buyer] = cur - 1
+                raise
+
+            if auth_source == "nowpay_quota":
+                verified = False
+                try:
+                    r = nowpay.quota_verify(
+                        buyer, np_pk, 1, "导出商用无损音频", out_request_no=np_req_no
+                    )
+                    verified = str((r or {}).get("code", "")) == "10000"
+                    if not verified:
+                        print(
+                            "[nowpay] 商用核销拒绝："
+                            + str((r or {}).get("sub_msg") or (r or {}).get("msg") or (r or {}).get("code")),
+                            flush=True,
+                        )
+                except Exception as e:
+                    print("[nowpay] 商用核销异常，尝试复查：" + str(e)[:120], flush=True)
+                    try:
+                        rr = nowpay.quota_refresh(buyer, np_pk, np_req_no)
+                        status_val = str(
+                            (rr or {}).get("consume_status")
+                            or (rr or {}).get("verify_status")
+                            or (rr or {}).get("status")
+                            or ""
+                        ).upper()
+                        verified = str((rr or {}).get("code", "")) == "10000" and any(
+                            tok in status_val for tok in ("SUCCESS", "VERIFIED", "CONSUMED", "DONE")
+                        )
+                    except Exception as e2:
+                        print("[nowpay] 商用复查也失败：" + str(e2)[:120], flush=True)
+                finally:
+                    with _NOWPAY_LOCK:
+                        cur = _NOWPAY_COMM_INFLIGHT.get(buyer, 0)
+                        if cur <= 1:
+                            _NOWPAY_COMM_INFLIGHT.pop(buyer, None)
+                        else:
+                            _NOWPAY_COMM_INFLIGHT[buyer] = cur - 1
+                if not verified:
+                    self.send_json(
+                        {
+                            "error": "商用导出次数核销未通过，请稍后重试或重新购买",
+                            "need_pay": True,
+                            "product_id": "pro_once",
+                            "products": pay.public_products(),
+                        },
+                        402,
+                    )
+                    return
+
             cert_id = (
                 "YX-CC0-" + time.strftime("%Y%m%d") + "-" + secrets.token_hex(3).upper()
             )
@@ -4611,6 +4860,13 @@ class Handler(BaseHTTPRequestHandler):
             user = require_login(self, "导出整夜版")
             if not user:
                 return
+            data = read_body(self)
+            raw_tracks = data.get("items")
+            if raw_tracks is None:
+                raw_tracks = data.get("tracks", [])
+            if _contains_local_track(raw_tracks, data.get("segments")):
+                self.send_json({"error": _LOCAL_TRACK_FORBIDDEN_MSG}, 400)
+                return
             q_status = _get_quota_status(self, user=user)
             if not q_status["unlocked"]:
                 self.send_json(
@@ -4623,10 +4879,6 @@ class Handler(BaseHTTPRequestHandler):
                     402,
                 )
                 return
-            data = read_body(self)
-            raw_tracks = data.get("items")
-            if raw_tracks is None:
-                raw_tracks = data.get("tracks", [])
             items = map_client_tracks(raw_tracks)
             if not items:
                 self.send_json({"error": "配方里没有可用素材"}, 400)
@@ -4898,6 +5150,19 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json({"error": "没找到这条反馈"}, 404)
                 return
             self.send_json({"ok": True})
+
+        elif path == "/api/admin/bind_phone":
+            if not _admin_ok(self):
+                self.send_json({"error": "口令不对"}, 401)
+                return
+            data = read_body(self)
+            ok, msg, masked = auth_db.admin_bind_phone(
+                data.get("username", ""), data.get("phone", "")
+            )
+            self.send_json(
+                {"ok": ok, "message": msg, "phone_masked": masked},
+                200 if ok else 400,
+            )
 
         else:
             self.send_json({"error": "not found"}, 404)

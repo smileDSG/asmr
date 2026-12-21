@@ -61,6 +61,18 @@ a:focus-visible {
   box-shadow: 0 0 0 2px rgba(var(--y-warm-rgb), 0.45);
 }
 
+input:-webkit-autofill,
+input:-webkit-autofill:hover,
+input:-webkit-autofill:focus,
+textarea:-webkit-autofill,
+textarea:-webkit-autofill:hover,
+textarea:-webkit-autofill:focus {
+  -webkit-box-shadow: 0 0 0 1000px #100b1a inset;
+  -webkit-text-fill-color: var(--y-text);
+  caret-color: var(--y-text);
+  transition: background-color 5000s ease-in-out 0s;
+}
+
 ::selection {
   background: rgba(var(--y-warm-rgb), 0.28);
 }

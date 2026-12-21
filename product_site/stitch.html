@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>夜息 · 做拼接</title>
-<link rel="stylesheet" href="theme.css?v=328fbdb591b4">
+<link rel="stylesheet" href="theme.css?v=8e26708abfd3">
 <style>
   .card {
     background: var(--y-glass);
@@ -1066,8 +1066,8 @@
 
 <script src="auth_ui.js?v=5ba281cb58f8"></script>
 <script src="yexi_shell.js?v=31ca97588133"></script>
-<script src="yexi_catalog.js?v=82aba2a4cd86"></script>
-<script src="yexi_mixer.js?v=9b330c46213d"></script>
+<script src="yexi_catalog.js?v=0054c226e8dd"></script>
+<script src="yexi_mixer.js?v=fd0098b01394"></script>
 <script src="yexi_timeline.js?v=76b9e7d328aa"></script>
 <script src="pay_ui.js?v=fb0b5b9493ea"></script>
 <script>
@@ -1233,7 +1233,7 @@ function clamp(v, lo, hi) {
 
 function normalizeTrackObj(raw) {
   var base = String(raw && raw.path || "").split("/").pop().split("\\").pop();
-  if (!base) return null;
+  if (!base || base.indexOf("local_") === 0) return null;
   var meta = ySoundMeta(base);
   var w = parseFloat(raw.weight);
   if (isNaN(w) || w <= 0) w = meta.defaultWeight || 0.5;
@@ -2079,7 +2079,8 @@ if (!IS_EMBEDDED) {
 } else {
   importMixBtn.onclick = function() {
     try {
-      parent.postMessage({ type: "yexi-request-mix" }, "*");
+      var targetOrigin = (location.origin && location.origin !== "null") ? location.origin : "*";
+      parent.postMessage({ type: "yexi-request-mix" }, targetOrigin);
     } catch (e) {
       showToast("请在 DIY 顶部「做底层」先配一段声音");
     }
@@ -2089,6 +2090,7 @@ if (!IS_EMBEDDED) {
 // ===== 嵌入式消息与桥接接收 =====
 if (IS_EMBEDDED) {
   window.addEventListener("message", function(e) {
+    if (e.origin && location.origin && location.origin !== "null" && e.origin !== location.origin) return;
     if (!e.data || typeof e.data !== "object") return;
     if (e.data.type === "yexi-pause") {
       try { if (typeof setPlaying === "function") setPlaying(false); } catch (err) {}
@@ -2124,11 +2126,13 @@ if (IS_EMBEDDED) {
   });
   function yPostHeight() {
     try {
-      parent.postMessage({ type: "yexi-iframe-height", height: document.documentElement.scrollHeight }, "*");
+      var targetOrigin = (location.origin && location.origin !== "null") ? location.origin : "*";
+      parent.postMessage({ type: "yexi-iframe-height", height: document.documentElement.scrollHeight }, targetOrigin);
     } catch (e) {}
   }
   window.addEventListener("load", yPostHeight);
   window.addEventListener("message", function(e) {
+    if (e.origin && location.origin && location.origin !== "null" && e.origin !== location.origin) return;
     if (e.data && e.data.type === "yexi-measure") yPostHeight();
   });
   if (window.ResizeObserver) {

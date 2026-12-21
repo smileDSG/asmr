@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>登录 · 夜息</title>
-<link rel="stylesheet" href="theme.css?v=328fbdb591b4">
+<link rel="stylesheet" href="theme.css?v=8e26708abfd3">
 <style>
   .auth-wrap {
     position: relative;
@@ -105,12 +105,12 @@
   }
   input:focus {
     background: rgba(5, 3, 10, 0.72);
-    box-shadow: 0 0 0 2px rgba(var(--y-warm-rgb), 0.32);
+    box-shadow: 0 0 0 1.5px rgba(var(--y-warm-rgb), 0.22);
   }
   input::placeholder { color: var(--y-text-muted); }
   .submit {
     width: 100%;
-    background: linear-gradient(135deg, #f3e2c8, #e4b682);
+    background: linear-gradient(135deg, #d6b68c, #bc9160);
     color: #1d120a;
     border: none;
     border-radius: 999px;
@@ -121,7 +121,7 @@
     cursor: pointer;
     font-family: inherit;
     margin-top: 4px;
-    box-shadow: 0 8px 26px rgba(var(--y-warm-rgb), 0.24);
+    box-shadow: 0 6px 18px rgba(var(--y-warm-rgb), 0.14);
     transition: filter 0.45s ease, transform 0.25s ease;
   }
   .submit:hover { filter: brightness(1.05); }
@@ -139,23 +139,23 @@
   .rec-panel { text-align: center; }
   .rec-title { font-size: 16px; color: #fff7eb; margin: 0 0 10px; letter-spacing: 0.08em; }
   .rec-warn {
-    text-align: left; font-size: 12px; color: #ffdca8; line-height: 1.7;
-    background: rgba(234, 180, 100, 0.13); border: 1px solid rgba(234, 180, 100, 0.36);
+    text-align: left; font-size: 12px; color: #e6cca6; line-height: 1.7;
+    background: rgba(233, 183, 131, 0.07); border: 1px solid rgba(233, 183, 131, 0.18);
     border-radius: 12px; padding: 10px 12px; margin: 0 0 14px;
   }
   .rec-code-box {
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    font-size: 22px; letter-spacing: 0.16em; color: #fff6e8;
-    background: rgba(5, 3, 10, 0.72); border: 1px solid rgba(var(--y-warm-rgb), 0.45);
+    font-size: 22px; letter-spacing: 0.16em; color: #efe3d2;
+    background: rgba(5, 3, 10, 0.72); border: 1px solid rgba(var(--y-warm-rgb), 0.24);
     border-radius: 14px; padding: 16px 12px; margin: 0 0 12px; user-select: all;
   }
   .rec-tools { display: flex; gap: 10px; margin-bottom: 12px; }
   .rec-copy {
-    flex: 1; border: 1px solid rgba(var(--y-warm-rgb), 0.4); background: rgba(var(--y-warm-rgb), 0.14);
-    color: #fff6ea; border-radius: 999px; padding: 10px 12px; font-size: 13px; cursor: pointer; font-family: inherit;
+    flex: 1; border: 1px solid rgba(var(--y-warm-rgb), 0.22); background: rgba(var(--y-warm-rgb), 0.08);
+    color: #efe3d2; border-radius: 999px; padding: 10px 12px; font-size: 13px; cursor: pointer; font-family: inherit;
     transition: background 0.25s ease;
   }
-  .rec-copy:hover { background: rgba(var(--y-warm-rgb), 0.24); }
+  .rec-copy:hover { background: rgba(var(--y-warm-rgb), 0.16); }
   .rec-check {
     display: flex; align-items: flex-start; gap: 8px; text-align: left;
     font-size: 12px; color: var(--y-text-sub); line-height: 1.5; margin: 4px 0 14px; cursor: pointer;
@@ -188,16 +188,28 @@
       <label for="username">用户名</label>
       <input id="username" type="text" autocomplete="username" placeholder="2-32 位，字母数字下划线">
 
-      <div id="recCodeField" class="hide">
-        <label for="recoveryCode">账号恢复码</label>
-        <input id="recoveryCode" type="text" autocomplete="off" placeholder="例如 YX-7K3M-9P2V（不区分大小写）">
+      <div id="phoneField" class="hide">
+        <label for="phone" id="phoneLabel">手机号</label>
+        <input id="phone" type="tel" inputmode="numeric" maxlength="11" autocomplete="tel" placeholder="11 位手机号，用于验证身份与找回恢复码">
+        <p id="phoneHint" style="font-size:11.5px;color:var(--y-text-muted);margin:-10px 0 14px;line-height:1.6">暂不发短信验证码；手机号仅用于验证身份与获取恢复码，加密存库。</p>
       </div>
 
-      <label for="password" id="passwordLabel">密码</label>
-      <input id="password" type="password" autocomplete="current-password" placeholder="至少 8 位">
+      <div id="recCodeField" class="hide">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+          <label for="recoveryCode" style="margin:0">账号恢复码</label>
+          <button type="button" class="forgot-link" id="claimRecBtn">获取恢复码（验证手机号）</button>
+        </div>
+        <input id="recoveryCode" type="text" autocomplete="off" placeholder="例如 YX-7K3M-9P2V（不区分大小写）">
+        <p style="font-size:11.5px;color:var(--y-text-muted);margin:-10px 0 14px;line-height:1.6">需要时再取：点上方「获取恢复码」用用户名和手机号验证身份领取，或在「我的」页手动生成。</p>
+      </div>
+
+      <div id="passwordField">
+        <label for="password" id="passwordLabel">密码</label>
+        <input id="password" type="password" autocomplete="current-password" placeholder="至少 8 位">
+      </div>
 
       <div class="forgot-row" id="forgotRow">
-        <button type="button" class="forgot-link" id="forgotBtn">忘记密码？用恢复码重置</button>
+        <button type="button" class="forgot-link" id="forgotBtn">忘记密码？重置密码</button>
       </div>
 
       <div class="msg" id="msg"></div>
@@ -208,26 +220,22 @@
 
     <div id="recPanel" class="rec-panel hide">
       <div class="rec-title" id="recTitle">请妥善保存你的专属恢复码</div>
-      <div class="rec-warn" id="recDesc">⚠ 重要：这是找回密码的唯一凭证，<b>只会显示这一次，离开后无法再查看</b>。请立刻复制或下载存到备忘录里，弄丢就找不回账号了。</div>
+      <div class="rec-warn" id="recDesc">这是一次性恢复码，使用后自动失效。你可以先复制或下载备份，也可以直接继续。</div>
       <div class="rec-code-box" id="recCodeText">YX-0000-0000</div>
       <div class="rec-tools">
         <button type="button" class="rec-copy" id="recCopyBtn">复制恢复码</button>
         <button type="button" class="rec-copy" id="recDownBtn">下载 .txt 备份</button>
       </div>
       <div class="msg" id="recCopyMsg"></div>
-      <label class="rec-check" for="recSavedCheck">
-        <input type="checkbox" id="recSavedCheck">
-        <span>我已复制或下载保存好这串恢复码，知晓关闭后无法再次查看</span>
-      </label>
-      <button type="button" class="submit rec-go" id="recContinueBtn" disabled>继续进入</button>
+      <button type="button" class="submit rec-go" id="recContinueBtn">继续进入</button>
     </div>
   </div>
 
-  <div class="foot">只存用户名、加密密码与恢复码哈希 · 不存明文<br>忘记密码可用恢复码自助重置</div>
+  <div class="foot">只存用户名、加密密码、手机号与恢复码哈希 · 不存明文<br>恢复码按需凭账号 + 手机号验证获取，用完即失效</div>
 </div>
 
 <script src="auth_ui.js?v=5ba281cb58f8"></script>
-<script src="yexi_catalog.js?v=82aba2a4cd86"></script>
+<script src="yexi_catalog.js?v=0054c226e8dd"></script>
 <script>
 initAmbientStage("img/night-lake-stars.jpg", "#e9b783");
 var mode = "login";
@@ -264,10 +272,13 @@ function setMode(next) {
   var isLogin = mode === "login";
   var isReg = mode === "reg";
   var isReset = mode === "reset";
+  var isClaim = mode === "claim";
 
   document.getElementById("tabLogin").className = isLogin ? "on" : "";
   document.getElementById("tabReg").className = isReg ? "on" : "";
+  document.getElementById("phoneField").classList.toggle("hide", !(isReg || isClaim));
   document.getElementById("recCodeField").classList.toggle("hide", !isReset);
+  document.getElementById("passwordField").classList.toggle("hide", isClaim);
   document.getElementById("forgotRow").classList.toggle("hide", !isLogin);
   document.getElementById("passwordLabel").textContent = isReset ? "新密码" : "密码";
 
@@ -279,13 +290,24 @@ function setMode(next) {
     document.getElementById("password").autocomplete = "current-password";
   } else if (isReg) {
     document.getElementById("title").textContent = "开始自己的耳朵档案";
-    document.getElementById("sub").textContent = "注册后会自动生成一次性恢复码，忘密可找回";
-    document.getElementById("tip").innerHTML = '已经有账号？点上面的「登录」<br>注册后会给你一串恢复码，记得保存';
-    submitBtn.textContent = "注册并获取恢复码";
+    document.getElementById("sub").textContent = "填写手机号用于身份验证，忘记密码时可自助获取恢复码";
+    document.getElementById("phoneLabel").textContent = "手机号（身份验证）";
+    document.getElementById("phoneHint").textContent = "暂不发短信验证码；手机号仅用于身份验证与找回账号，加密存库。";
+    document.getElementById("tip").innerHTML = '已经有账号？点上面的「登录」<br>需要重置密码时再凭手机号获取恢复码';
+    submitBtn.textContent = "注册";
     document.getElementById("password").autocomplete = "new-password";
+  } else if (isClaim) {
+    document.getElementById("title").textContent = "用手机号获取恢复码";
+    document.getElementById("sub").textContent = "验证账号与绑定手机号后，立即生成一次性恢复码";
+    document.getElementById("phoneLabel").textContent = "绑定的手机号";
+    document.getElementById("phoneHint").textContent = "验证通过后将生成新的恢复码（旧恢复码自动失效）；未绑定手机号的老账号请联系管理员补绑。";
+    document.getElementById("tip").innerHTML = '<button type="button" class="forgot-link" id="backToResetBtn">已有恢复码？返回重置密码</button>';
+    var backToResetBtn = document.getElementById("backToResetBtn");
+    if (backToResetBtn) backToResetBtn.onclick = function() { setMode("reset"); };
+    submitBtn.textContent = "验证身份并获取恢复码";
   } else {
-    document.getElementById("title").textContent = "用恢复码重置密码";
-    document.getElementById("sub").textContent = "验证通过后会立刻设置新密码并换发新恢复码";
+    document.getElementById("title").textContent = "重置密码";
+    document.getElementById("sub").textContent = "输入恢复码设置新密码；还没领恢复码可点下方用手机号获取";
     document.getElementById("tip").innerHTML = '想起来密码了？点上面的「登录」';
     submitBtn.textContent = "重置密码";
     document.getElementById("password").autocomplete = "new-password";
@@ -295,24 +317,19 @@ function setMode(next) {
 
 var pendingRecUser = "";
 
-function showRecoveryPanel(title, desc, code, username, onContinue) {
+function showRecoveryPanel(title, desc, code, username, onContinue, btnText) {
   document.getElementById("formPanel").classList.add("hide");
   document.getElementById("recPanel").classList.remove("hide");
   document.getElementById("recTitle").textContent = title;
   document.getElementById("recDesc").innerHTML = desc;
   document.getElementById("recCodeText").textContent = code;
   document.getElementById("recCopyMsg").textContent = "";
-  var chk = document.getElementById("recSavedCheck");
   var goBtn = document.getElementById("recContinueBtn");
-  chk.checked = false;
-  goBtn.disabled = true;
+  goBtn.disabled = false;
+  goBtn.textContent = btnText || "继续进入";
   pendingRecUser = username || "";
   pendingContinueFn = onContinue;
 }
-
-document.getElementById("recSavedCheck").onchange = function() {
-  document.getElementById("recContinueBtn").disabled = !this.checked;
-};
 
 document.getElementById("recCopyBtn").onclick = function() {
   var code = document.getElementById("recCodeText").textContent;
@@ -358,6 +375,14 @@ document.getElementById("recContinueBtn").onclick = function() {
 document.getElementById("tabLogin").onclick = function() { setMode("login"); };
 document.getElementById("tabReg").onclick = function() { setMode("reg"); };
 document.getElementById("forgotBtn").onclick = function() { setMode("reset"); };
+document.getElementById("claimRecBtn").onclick = function() { setMode("claim"); };
+
+function isValidPhone(p) {
+  var s = String(p || "").replace(/[\s-]+/g, "");
+  if (s.indexOf("+86") === 0) s = s.slice(3);
+  else if (s.indexOf("86") === 0 && s.length === 13) s = s.slice(2);
+  return /^1[3-9]\d{9}$/.test(s);
+}
 
 function doLogin(username, password, after) {
   yPost("/api/login", { username: username, password: password })
@@ -381,15 +406,60 @@ function doLogin(username, password, after) {
 
 submitBtn.onclick = function() {
   var username = document.getElementById("username").value.trim();
+  var phone = document.getElementById("phone").value.trim();
   var password = document.getElementById("password").value;
   var recCode = document.getElementById("recoveryCode").value.trim();
+
+  if (mode === "claim") {
+    if (!username || !phone) {
+      showMsg("请填好用户名和手机号");
+      return;
+    }
+    if (!isValidPhone(phone)) {
+      showMsg("请输入正确的 11 位手机号");
+      return;
+    }
+    submitBtn.disabled = true;
+    showMsg("");
+    yPost("/api/recovery_code/claim", { username: username, phone: phone })
+      .then(function(r) { return r.json(); }).then(function(d) {
+        submitBtn.disabled = false;
+        if (!d.ok || !d.recovery_code) {
+          showMsg(d.message || "验证失败");
+          return;
+        }
+        showRecoveryPanel(
+          "验证通过 · 已生成恢复码",
+          "这是一次性恢复码，使用后自动失效。你可以先复制或下载备份，也可以直接点下方按钮自动填入并重置密码。",
+          d.recovery_code,
+          username,
+          function() {
+            setMode("reset");
+            document.getElementById("username").value = username;
+            document.getElementById("recoveryCode").value = d.recovery_code;
+            document.getElementById("password").value = "";
+            showMsg("已自动填入新恢复码，请直接输入新密码完成重置");
+            document.getElementById("password").focus();
+          },
+          "去重置密码"
+        );
+      }).catch(function(e) {
+        showMsg("连接后端失败：" + e.message);
+        submitBtn.disabled = false;
+      });
+    return;
+  }
 
   if (!username || !password) {
     showMsg(mode === "reset" ? "请填好用户名和新密码" : "请填好用户名和密码");
     return;
   }
+  if (mode === "reg" && !isValidPhone(phone)) {
+    showMsg("请输入正确的 11 位手机号（用于身份验证与找回恢复码）");
+    return;
+  }
   if (mode === "reset" && !recCode) {
-    showMsg("请填入注册时保存的恢复码");
+    showMsg("请先填入恢复码，或点上方用手机号获取");
     return;
   }
 
@@ -397,7 +467,7 @@ submitBtn.onclick = function() {
   showMsg("");
 
   if (mode === "reg") {
-    yPost("/api/register", { username: username, password: password })
+    yPost("/api/register", { username: username, password: password, phone: phone })
       .then(function(r) { return r.json(); }).then(function(d) {
         if (!d.ok) {
           showMsg(d.message || "注册失败");
@@ -405,17 +475,7 @@ submitBtn.onclick = function() {
           return;
         }
         submitBtn.disabled = false;
-        if (d.recovery_code) {
-          showRecoveryPanel(
-            "注册成功 · 请妥善保存恢复码",
-            "⚠ 重要：这是找回密码的唯一凭证，<b>只会显示这一次，离开后无法再查看</b>。请立刻复制或下载存到备忘录里，弄丢就找不回账号了。",
-            d.recovery_code,
-            username,
-            function() { doLogin(username, password, "ear_test.html"); }
-          );
-        } else {
-          doLogin(username, password, "ear_test.html");
-        }
+        doLogin(username, password, "ear_test.html");
       }).catch(function(e) {
         showMsg("连接后端失败：" + e.message);
         submitBtn.disabled = false;
@@ -431,14 +491,8 @@ submitBtn.onclick = function() {
         submitBtn.disabled = false;
         return;
       }
-      submitBtn.disabled = false;
-      showRecoveryPanel(
-        "密码已重置 · 请保存新恢复码",
-        "⚠ 重要：旧恢复码已失效，下面这串新恢复码<b>仅显示一次，离开后无法再次查看</b>。请先复制或下载备份，再勾选确认继续登录。",
-        d.recovery_code,
-        username,
-        function() { doLogin(username, password, from); }
-      );
+      showMsg("密码已重置，正在为你登录…");
+      doLogin(username, password, from);
     }).catch(function(e) {
       showMsg("连接后端失败：" + e.message);
       submitBtn.disabled = false;
@@ -450,6 +504,9 @@ submitBtn.onclick = function() {
 
 document.getElementById("password").addEventListener("keydown", function(e) {
   if (e.key === "Enter") submitBtn.click();
+});
+document.getElementById("phone").addEventListener("keydown", function(e) {
+  if (e.key === "Enter" && mode === "claim") submitBtn.click();
 });
 </script>
 </body>

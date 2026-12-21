@@ -45,6 +45,8 @@ AUTH_PATHS = {
     "/api/register",
     "/api/reset_password",
     "/api/recovery_code/rotate",
+    "/api/recovery_code/claim",
+    "/api/phone/bind",
     "/api/pay/mock_success",
 }
 

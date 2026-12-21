@@ -401,6 +401,19 @@
     return removed;
   };
 
+  YexiMixer.prototype.clearLocalBuffers = function() {
+    var p;
+    var removed = 0;
+    for (p in this.buffers) {
+      if (Object.prototype.hasOwnProperty.call(this.buffers, p) &&
+          String(p || "").indexOf("local_") === 0) {
+        delete this.buffers[p];
+        removed += 1;
+      }
+    }
+    return removed;
+  };
+
   YexiMixer.prototype.loadBuffer = function(path) {
     var self = this;
     if (self.buffers[path]) {
@@ -421,18 +434,19 @@
     }
 
     var attemptFetchAndDecode = function(retriesLeft) {
-      var arrPromise;
-      if (isLocal && global.YexiLocalSounds) {
-        arrPromise = global.YexiLocalSounds.loadArrayBuffer(path);
-      } else {
-        arrPromise = fetch(url, fetchOpts).then(function(res) {
+      if (isLocal) {
+        if (!global.YexiLocalSounds || typeof global.YexiLocalSounds.decodeAudioData !== "function") {
+          return Promise.reject(new Error("本机私密音频组件不可用"));
+        }
+        return global.YexiLocalSounds.decodeAudioData(path, ctx);
+      }
+      return fetch(url, fetchOpts)
+        .then(function(res) {
           if (!res.ok) {
             throw new Error("素材加载失败 (" + res.status + ")");
           }
           return res.arrayBuffer();
-        });
-      }
-      return arrPromise
+        })
         .then(function(arr) {
           return new Promise(function(resolve, reject) {
             var ret = ctx.decodeAudioData(arr, resolve, reject);
@@ -442,7 +456,7 @@
           });
         })
         .catch(function(err) {
-          if (!isLocal && retriesLeft > 0) {
+          if (retriesLeft > 0) {
             return new Promise(function(r) { setTimeout(r, 220); }).then(function() {
               return attemptFetchAndDecode(retriesLeft - 1);
             });
@@ -969,6 +983,11 @@
     if (list.length === 0) {
       return Promise.reject(new Error("当前没有可导出的声轨"));
     }
+    for (var li = 0; li < list.length; li++) {
+      if (list[li] && String(list[li].path || "").indexOf("local_") === 0) {
+        return Promise.reject(new Error("包含本机私密声音，禁止导出音频文件"));
+      }
+    }
 
     var OfflineCtx = global.OfflineAudioContext || global.webkitOfflineAudioContext;
     if (!OfflineCtx) {
@@ -1075,6 +1094,9 @@
     for (si = 0; si < segs.length; si++) {
       var segTracks = segs[si].tracks || [];
       for (ti = 0; ti < segTracks.length; ti++) {
+        if (segTracks[ti] && String(segTracks[ti].path || "").indexOf("local_") === 0) {
+          return Promise.reject(new Error("包含本机私密声音，禁止导出音频文件"));
+        }
         if (segTracks[ti] && segTracks[ti].path && !seenPath[segTracks[ti].path]) {
           seenPath[segTracks[ti].path] = true;
           allTracks.push(segTracks[ti]);

@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>会员与商用方案 · 夜息</title>
-<link rel="stylesheet" href="theme.css?v=328fbdb591b4">
+<link rel="stylesheet" href="theme.css?v=8e26708abfd3">
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#0d0919">
 <style>
@@ -67,9 +67,9 @@
     box-shadow: 0 18px 46px rgba(0, 0, 0, 0.42);
   }
   .p-card.featured {
-    border-color: rgba(233, 183, 131, 0.45);
-    background: linear-gradient(180deg, rgba(233, 183, 131, 0.11), rgba(18, 13, 30, 0.78));
-    box-shadow: 0 22px 58px rgba(0, 0, 0, 0.56), 0 0 36px rgba(233, 183, 131, 0.12);
+    border-color: rgba(233, 183, 131, 0.24);
+    background: linear-gradient(180deg, rgba(233, 183, 131, 0.06), rgba(14, 10, 24, 0.78));
+    box-shadow: 0 18px 46px rgba(0, 0, 0, 0.5);
   }
   .p-badge {
     display: inline-block;
@@ -83,8 +83,8 @@
     margin-bottom: 12px;
   }
   .p-card.featured .p-badge {
-    background: rgba(233, 183, 131, 0.24);
-    color: #fff3de;
+    background: rgba(233, 183, 131, 0.14);
+    color: #e8cfa9;
   }
   .p-name {
     font-size: 19px;
@@ -141,9 +141,9 @@
     color: #fff6ea;
   }
   .p-sku.on {
-    background: rgba(233, 183, 131, 0.24);
-    border-color: rgba(233, 183, 131, 0.62);
-    color: #fff7eb;
+    background: rgba(233, 183, 131, 0.16);
+    border-color: rgba(233, 183, 131, 0.36);
+    color: #f3e4ce;
     font-weight: 500;
   }
   .p-list {
@@ -190,7 +190,7 @@
   .p-cta.ghost:hover { background: rgba(255, 255, 255, 0.12); }
   .p-cta.warm {
     border: none;
-    background: linear-gradient(135deg, #f3e2c8, #e4b682);
+    background: linear-gradient(135deg, #d6b68c, #bc9160);
     color: #1d120a;
     font-weight: 500;
   }
@@ -251,10 +251,10 @@
       <div class="p-price-alt">无需强制登录，先听满意再说</div>
       <ul class="p-list">
         <li>首页 8 段精选夜色无缝轮换</li>
-        <li>柔和呼吸引导、熄灯护眼、睡眠定时</li>
+        <li>柔和呼吸引导、深夜护眼、睡眠定时</li>
         <li>听觉图鉴 5 组盲测与基础自然声库</li>
-        <li>新用户赠送 <b>3 次 AI 专属配声</b>体验</li>
-        <li>支持本机私密导入 1 条音频 / 视频</li>
+        <li>每天免费 <b>2 次 AI 专属配声</b>（追问不扣）</li>
+        <li>支持本机加密导入个人音频（MP3/WAV/M4A 等，不上传）</li>
         <li>「扔掉心事」情绪消散仪式</li>
       </ul>
       <a class="p-cta ghost" href="home.html">直接去听声音</a>
@@ -278,7 +278,7 @@
         <li><b>AI 声景配声无限次</b>多轮对话与记忆微调</li>
         <li>跨设备云端同步耳朵档案、避雷偏好与收藏配方</li>
         <li>DIY 工坊支持 4 层空间叠混 + 入睡渐退曲线</li>
-        <li>本机私密导入音频 / 视频<b>不限条数</b>（纯本机零上传）</li>
+        <li>本机私密音频加密存放（纯本机零上传、防外泄）</li>
         <li>锁屏封面、蓝牙耳机盲操切声与全套模板</li>
       </ul>
       <button type="button" class="p-cta warm" id="sleepBuyBtn">立即开通 · ¥39</button>
@@ -293,13 +293,13 @@
       <div class="p-price-alt" id="proNote">月内不限次导出高清 WAV 与溯源凭证</div>
       <div class="p-sku-row" id="proSkus">
         <button type="button" class="p-sku on" data-pid="pro_month" data-price="¥29" data-unit="/ 月" data-note="月内不限次导出高清 WAV 与溯源凭证" data-label="商用包月 ¥29">包月 ¥29</button>
-        <button type="button" class="p-sku" data-pid="pro_once" data-price="¥9.9" data-unit="/ 次" data-note="按需导出 1 段 1~30 分钟无损 WAV + 凭证" data-label="商用单次导出 ¥9.9">单次 ¥9.9</button>
+        <button type="button" class="p-sku" data-pid="pro_once" data-price="¥9.9" data-unit="/ 次" data-note="按需导出 1 段 30 秒~5 分钟无损 WAV + 凭证" data-label="商用单次导出 ¥9.9">单次 ¥9.9</button>
         <button type="button" class="p-sku" data-pid="pro_pack10" data-price="¥29" data-unit="/ 10 次" data-note="折合 ¥2.9/次 · 永久有效不过期" data-label="商用 10 次包 ¥29">10次包 ¥29</button>
         <button type="button" class="p-sku" data-pid="pro_year" data-price="¥198" data-unit="/ 年" data-note="全年不限次导出 · 立省 ¥150" data-label="商用年卡 ¥198">包年 ¥198</button>
       </div>
       <ul class="p-list">
         <li>包含「伴眠会员」全部个人助眠权益</li>
-        <li>一键导出 1~30 分钟 <b>16-bit 立体声无损 WAV</b></li>
+        <li>一键导出 30 秒~5 分钟 <b>16-bit 立体声无损 WAV</b></li>
         <li>自动生成带编号的<b>《CC0 商用溯源凭证》</b></li>
         <li>已做 -32 dBFS 睡前响度校准与无缝闭合，免后期</li>
         <li>适用于短视频配乐、播客、独立游戏与门店播放</li>
@@ -315,7 +315,7 @@
 <script src="auth_ui.js?v=5ba281cb58f8"></script>
 <script src="pay_ui.js?v=fb0b5b9493ea"></script>
 <script src="yexi_shell.js?v=31ca97588133"></script>
-<script src="yexi_catalog.js?v=82aba2a4cd86"></script>
+<script src="yexi_catalog.js?v=0054c226e8dd"></script>
 <script>
 initAuthBar("pricing.html");
 initYexiTabbar("pricing.html");
