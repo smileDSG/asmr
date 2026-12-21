@@ -45,9 +45,184 @@
   var keyCache = {};   // { ownerKey: { mode: "aes-gcm-v2"|"xor-v2", key: CryptoKey|Uint8Array } }
   var metaCache = {};  // { "local_xxx": meta }
   var orderedList = [];
+  var FREE_LIMIT = 1;
 
   function isLocalPath(path) {
     return String(path || "").indexOf("local_") === 0;
+  }
+
+  function _pinKey() {
+    return "yexi_local_free_pin_v1:" + currentOwnerKey;
+  }
+
+  function _pinLockedKey() {
+    return "yexi_local_free_pin_locked_v1:" + currentOwnerKey;
+  }
+
+  function getPinnedPath() {
+    try {
+      return global.localStorage ? (global.localStorage.getItem(_pinKey()) || "") : "";
+    } catch (e) {
+      return "";
+    }
+  }
+
+  function isPinLocked() {
+    try {
+      return !!(global.localStorage && global.localStorage.getItem(_pinLockedKey()) === "1");
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function clearFreePin() {
+    try {
+      if (global.localStorage) {
+        global.localStorage.removeItem(_pinKey());
+        global.localStorage.removeItem(_pinLockedKey());
+      }
+    } catch (e) {}
+  }
+
+  // 到期后仅允许一开始选 1 次保留轨道，选定即锁死防反复切换；按账号隔离
+  function confirmFreeChoice(path) {
+    if (!path || !isLocalPath(path)) return false;
+    if (isPinLocked()) return false;
+    try {
+      if (global.localStorage) {
+        global.localStorage.setItem(_pinKey(), String(path));
+        global.localStorage.setItem(_pinLockedKey(), "1");
+      }
+    } catch (e) {}
+    return true;
+  }
+
+  function _checkFutureTs(val) {
+    if (!val) return false;
+    var n = Number(val);
+    if (!isFinite(n) || n <= 0) return false;
+    var ms = n < 1e12 ? n * 1000 : n;
+    return ms > Date.now();
+  }
+
+  function _checkObjMember(obj) {
+    if (!obj || typeof obj !== "object") return false;
+    if (
+      obj.unlocked === true ||
+      obj.is_member === true ||
+      obj.is_vip === true ||
+      obj.is_pro === true ||
+      obj.entitled === true ||
+      obj.paid === true ||
+      obj.membership_active === true ||
+      obj.has_active_plan === true
+    ) {
+      return true;
+    }
+    var plan = String(obj.plan || obj.tier || obj.member_tier || "").toLowerCase().trim();
+    if (plan && plan !== "free" && plan !== "none" && plan !== "guest" && plan !== "expired") {
+      return true;
+    }
+    if (
+      _checkFutureTs(obj.catalog_expire_at) ||
+      _checkFutureTs(obj.membership_expires_at) ||
+      _checkFutureTs(obj.expires_at) ||
+      _checkFutureTs(obj.vip_until) ||
+      _checkFutureTs(obj.entitled_until)
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  // 兼容 /api/quota、/api/entitlement、/api/me 三种真实后端结构
+  function isMemberPayload(data) {
+    if (data === true) return true;
+    if (!data || typeof data !== "object") return false;
+    if (_checkObjMember(data) || _checkObjMember(data.user) || _checkObjMember(data.quota)) {
+      return true;
+    }
+    var ents = data.entitlements;
+    if (ents && typeof ents === "object") {
+      if (
+        (ents.full && ents.full.active) ||
+        (ents.full_library && ents.full_library.active) ||
+        (ents.commercial && ents.commercial.active)
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // 纯只读计算访问状态：绝不修改、绝不删除 IndexedDB 中任何加密音频数据
+  function getAccessSnapshot(isMember) {
+    var member = !!isMember;
+    var total = orderedList.length;
+    if (member) {
+      clearFreePin();
+      return {
+        isMember: true,
+        freeLimit: FREE_LIMIT,
+        totalCount: total,
+        lockedCount: 0,
+        activeFreePath: null,
+        needsChoice: false,
+        choiceLocked: false,
+        canImportMore: total < LIMITS.MAX_COUNT,
+        isLocked: function() { return false; }
+      };
+    }
+    if (total <= FREE_LIMIT) {
+      clearFreePin();
+      return {
+        isMember: false,
+        freeLimit: FREE_LIMIT,
+        totalCount: total,
+        lockedCount: 0,
+        activeFreePath: total === 1 ? orderedList[0].path : null,
+        needsChoice: false,
+        choiceLocked: false,
+        canImportMore: total < FREE_LIMIT,
+        isLocked: function() { return false; }
+      };
+    }
+    var lockedChoice = isPinLocked();
+    var pinned = getPinnedPath();
+    var pinnedExists = false;
+    for (var i = 0; i < total; i++) {
+      if (orderedList[i].path === pinned) {
+        pinnedExists = true;
+        break;
+      }
+    }
+    if (!lockedChoice) {
+      return {
+        isMember: false,
+        freeLimit: FREE_LIMIT,
+        totalCount: total,
+        lockedCount: total,
+        activeFreePath: null,
+        needsChoice: true,
+        choiceLocked: false,
+        canImportMore: false,
+        isLocked: function(path) { return isLocalPath(path); }
+      };
+    }
+    var activePath = pinnedExists ? pinned : "";
+    return {
+      isMember: false,
+      freeLimit: FREE_LIMIT,
+      totalCount: total,
+      lockedCount: Math.max(0, total - (activePath ? 1 : 0)),
+      activeFreePath: activePath || null,
+      needsChoice: false,
+      choiceLocked: true,
+      canImportMore: false,
+      isLocked: function(path) {
+        return isLocalPath(path) && (!activePath || String(path) !== activePath);
+      }
+    };
   }
 
   function hasWebCryptoAes() {
@@ -689,6 +864,7 @@
           if (owner === currentOwnerKey) {
             metaCache = {};
             orderedList = [];
+            clearFreePin();
           }
           resolve();
         };
@@ -707,7 +883,14 @@
 
   global.YexiLocalSounds = {
     LIMITS: LIMITS,
+    FREE_LIMIT: FREE_LIMIT,
     isLocalPath: isLocalPath,
+    isMemberPayload: isMemberPayload,
+    getAccessSnapshot: getAccessSnapshot,
+    getPinnedPath: getPinnedPath,
+    isPinLocked: isPinLocked,
+    confirmFreeChoice: confirmFreeChoice,
+    clearFreePin: clearFreePin,
     setOwner: setOwner,
     getOwner: getOwner,
     validateFileMeta: validateFileMeta,
