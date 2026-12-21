@@ -113,11 +113,38 @@
     margin-left: 4px;
   }
   .p-price-alt {
-    margin: 8px 0 18px;
+    margin: 8px 0 14px;
     font-size: 12px;
     color: rgba(233, 183, 131, 0.88);
-    line-height: 1.65;
-    min-height: 38px;
+    line-height: 1.6;
+    min-height: 20px;
+  }
+  .p-sku-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 0 0 18px;
+  }
+  .p-sku {
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.045);
+    color: var(--y-text-sub);
+    border-radius: 999px;
+    padding: 5px 11px;
+    font-size: 12px;
+    cursor: pointer;
+    font-family: inherit;
+    transition: background 0.2s ease, border-color 0.2s ease, color 0.2s ease;
+  }
+  .p-sku:hover {
+    background: rgba(233, 183, 131, 0.14);
+    color: #fff6ea;
+  }
+  .p-sku.on {
+    background: rgba(233, 183, 131, 0.24);
+    border-color: rgba(233, 183, 131, 0.62);
+    color: #fff7eb;
+    font-weight: 500;
   }
   .p-list {
     list-style: none;
@@ -238,8 +265,14 @@
       <span class="p-badge">最受欢迎 · 主力方案</span>
       <h2 class="p-name">夜息 · 伴眠会员</h2>
       <p class="p-sub">面向高频失眠与深夜自习人群，彻底无限制</p>
-      <div class="p-price-main">¥39<small>/ 年（约 ¥3.2/月）</small></div>
-      <div class="p-price-alt">月卡 ¥9.9/月（随用随开） · 体验周卡 ¥3.9<br>早鸟限量永久买断：<b>¥68 终身有效</b></div>
+      <div class="p-price-main" id="sleepPrice">¥39<small>/ 年</small></div>
+      <div class="p-price-alt" id="sleepNote">折合 ¥3.2/月 · 性价比首选</div>
+      <div class="p-sku-row" id="sleepSkus">
+        <button type="button" class="p-sku on" data-price="¥39" data-unit="/ 年" data-note="折合 ¥3.2/月 · 性价比首选" data-label="伴眠年卡 ¥39">年卡 ¥39</button>
+        <button type="button" class="p-sku" data-price="¥9.9" data-unit="/ 月" data-note="随用随开 · 不强制连续包月" data-label="伴眠月卡 ¥9.9">月卡 ¥9.9</button>
+        <button type="button" class="p-sku" data-price="¥3.9" data-unit="/ 7 天" data-note="轻量尝鲜 · 适合短期失眠或出差" data-label="体验周卡 ¥3.9">周卡 ¥3.9</button>
+        <button type="button" class="p-sku" data-price="¥68" data-unit="/ 终身" data-note="早鸟限量买断 · 一次付费永久有效" data-label="早鸟永久买断 ¥68">买断 ¥68</button>
+      </div>
       <ul class="p-list">
         <li>解锁全部 <b>48+ 条</b>高码率 CC0 真实母带及后续上新</li>
         <li><b>AI 声景配声无限次</b>多轮对话与记忆微调</li>
@@ -248,7 +281,7 @@
         <li>本机私密导入音频 / 视频<b>不限条数</b>（纯本机零上传）</li>
         <li>锁屏封面、蓝牙耳机盲操切声与全套模板</li>
       </ul>
-      <button type="button" class="p-cta warm" data-plan="正在前往开通「夜息 · 伴眠会员」">立即开通</button>
+      <button type="button" class="p-cta warm" id="sleepBuyBtn">立即开通 · ¥39</button>
     </div>
 
     <!-- 创作者商用版 -->
@@ -256,8 +289,14 @@
       <span class="p-badge">自媒体 / 播客 / 空间商用</span>
       <h2 class="p-name">夜息 · 创作者商用</h2>
       <p class="p-sub">低频按次买、高频包月用，省去版权风险</p>
-      <div class="p-price-main">¥29<small>/ 月</small></div>
-      <div class="p-price-alt">按次导出包：<b>¥9.9/次</b> · <b>¥29/10次</b><br>商用年卡：¥198/年（省 ¥150）</div>
+      <div class="p-price-main" id="proPrice">¥29<small>/ 月</small></div>
+      <div class="p-price-alt" id="proNote">月内不限次导出高清 WAV 与溯源凭证</div>
+      <div class="p-sku-row" id="proSkus">
+        <button type="button" class="p-sku on" data-price="¥29" data-unit="/ 月" data-note="月内不限次导出高清 WAV 与溯源凭证" data-label="商用包月 ¥29">包月 ¥29</button>
+        <button type="button" class="p-sku" data-price="¥9.9" data-unit="/ 次" data-note="按需导出 1 段 1~30 分钟无损 WAV + 凭证" data-label="商用单次导出 ¥9.9">单次 ¥9.9</button>
+        <button type="button" class="p-sku" data-price="¥29" data-unit="/ 10 次" data-note="折合 ¥2.9/次 · 永久有效不过期" data-label="商用 10 次包 ¥29">10次包 ¥29</button>
+        <button type="button" class="p-sku" data-price="¥198" data-unit="/ 年" data-note="全年不限次导出 · 立省 ¥150" data-label="商用年卡 ¥198">包年 ¥198</button>
+      </div>
       <ul class="p-list">
         <li>包含「伴眠会员」全部个人助眠权益</li>
         <li>一键导出 1~30 分钟 <b>16-bit 立体声无损 WAV</b></li>
@@ -265,7 +304,7 @@
         <li>已做 -32 dBFS 睡前响度校准与无缝闭合，免后期</li>
         <li>适用于短视频配乐、播客、独立游戏与门店播放</li>
       </ul>
-      <button type="button" class="p-cta ghost" data-plan="正在前往开通「夜息 · 创作者商用」">开通商用版 / 买次卡</button>
+      <button type="button" class="p-cta ghost" id="proBuyBtn">立即开通 · ¥29</button>
     </div>
   </section>
 </div>
@@ -283,15 +322,43 @@ initAmbientStage("img/night-lake-stars.jpg", "#e9b783");
 
 var toast = document.getElementById("pToast");
 var tId = null;
-var btns = document.querySelectorAll("[data-plan]");
-for (var i = 0; i < btns.length; i++) {
-  btns[i].onclick = function() {
-    toast.textContent = this.getAttribute("data-plan") || "当前为内测限免期，全部功能已免费开放";
-    toast.classList.add("show");
-    if (tId) clearTimeout(tId);
-    tId = setTimeout(function() { toast.classList.remove("show"); }, 3000);
+function showPToast(msg) {
+  toast.textContent = msg;
+  toast.classList.add("show");
+  if (tId) clearTimeout(tId);
+  tId = setTimeout(function() { toast.classList.remove("show"); }, 3000);
+}
+
+function bindSkuGroup(wrapId, priceId, noteId, btnId) {
+  var wrap = document.getElementById(wrapId);
+  var priceEl = document.getElementById(priceId);
+  var noteEl = document.getElementById(noteId);
+  var btnEl = document.getElementById(btnId);
+  if (!wrap || !priceEl || !noteEl || !btnEl) return;
+
+  var selectedLabel = "";
+  var pills = wrap.querySelectorAll(".p-sku");
+  function selectPill(el) {
+    for (var i = 0; i < pills.length; i++) pills[i].classList.toggle("on", pills[i] === el);
+    var p = el.getAttribute("data-price") || "";
+    var u = el.getAttribute("data-unit") || "";
+    var n = el.getAttribute("data-note") || "";
+    selectedLabel = el.getAttribute("data-label") || p;
+    priceEl.innerHTML = p + "<small>" + u + "</small>";
+    noteEl.textContent = n;
+    btnEl.textContent = "立即开通 · " + p;
+  }
+  for (var j = 0; j < pills.length; j++) {
+    pills[j].onclick = function() { selectPill(this); };
+  }
+  if (pills.length) selectPill(pills[0]);
+  btnEl.onclick = function() {
+    showPToast("已选择「" + selectedLabel + "」，即将前往收银台");
   };
 }
+
+bindSkuGroup("sleepSkus", "sleepPrice", "sleepNote", "sleepBuyBtn");
+bindSkuGroup("proSkus", "proPrice", "proNote", "proBuyBtn");
 </script>
 </body>
 </html>
