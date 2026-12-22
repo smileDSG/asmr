@@ -83,7 +83,7 @@ jobs:
             fi
             echo ">>> 更新后："
             git log -1 --oneline
-            echo ">>> 同步锁定依赖与轻量试听缓存："
+            echo ">>> 同步锁定依赖："
             PY_BIN="python3"
             if [ -x /opt/yexi/.venv/bin/python ]; then
               PY_BIN="/opt/yexi/.venv/bin/python"
@@ -91,11 +91,17 @@ jobs:
               PY_BIN="/opt/yexi/venv/bin/python"
             fi
             "$PY_BIN" -m pip install --require-hashes -r requirements.lock
-            "$PY_BIN" backend/prebuild_web_assets.py || true
             echo ">>> 写服务端环境配置（强制 prod + 管理口令 + 提交号 + 保留目录配置）："
-            # 线上没有管理口令就直接失败，绝不允许 dev 默认口令流到公网。
-            if [ -z "$YEXI_ADMIN_TOKEN" ]; then
-              echo "错误：GitHub Secrets 未配置 YEXI_ADMIN_TOKEN，线上服务会拒绝启动"
+            # 若 GitHub Secrets 未配，安全复用服务器 /etc/yexi.env 已有值，避免误清线上告警或阻断部署
+            if [ -z "$YEXI_ADMIN_TOKEN" ] && [ -f /etc/yexi.env ]; then
+              YEXI_ADMIN_TOKEN=$(grep -E '^YEXI_ADMIN_TOKEN=' /etc/yexi.env | tail -n 1 | cut -d= -f2- | tr -d '\r\n"'\''' || true)
+            fi
+            if [ -z "$YEXI_ALERT_WEBHOOK" ] && [ -f /etc/yexi.env ]; then
+              YEXI_ALERT_WEBHOOK=$(grep -E '^YEXI_ALERT_WEBHOOK=' /etc/yexi.env | tail -n 1 | cut -d= -f2- | tr -d '\r\n"'\''' || true)
+            fi
+            # 线上没有管理口令或误用开发默认口令就直接失败，绝不允许 dev 默认口令流到公网。
+            if [ -z "$YEXI_ADMIN_TOKEN" ] || [ "$YEXI_ADMIN_TOKEN" = "yexi-dev-admin" ]; then
+              echo "错误：未获取到有效的 YEXI_ADMIN_TOKEN（GitHub Secrets 与服务器 /etc/yexi.env 均为空或为开发默认值），线上服务会拒绝启动"
               exit 1
             fi
             case "$YEXI_ADMIN_TOKEN" in
@@ -121,6 +127,8 @@ jobs:
             } > /etc/yexi.env
             chmod 600 /etc/yexi.env
             echo "已写入 YEXI_PAY_MODE=prod、YEXI_ADMIN_TOKEN 和 YEXI_COMMIT_SHA=$TESTED_SHA 到 /etc/yexi.env"
+            echo ">>> 预构建轻量试听缓存："
+            YEXI_ADMIN_TOKEN="$YEXI_ADMIN_TOKEN" "$PY_BIN" backend/prebuild_web_assets.py || true
             if grep -q 'EnvironmentFile' /etc/systemd/system/yexi.service 2>/dev/null; then
               echo "service 已引用 EnvironmentFile"
             else
