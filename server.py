@@ -221,14 +221,11 @@ def _static_file_digest(full, st=None):
         cached = _STATIC_DIGEST_CACHE.get(key)
         if cached and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
             return cached[2]
-    h = hashlib.sha256()
     with open(full, "rb") as f:
-        while True:
-            chunk = f.read(256 * 1024)
-            if not chunk:
-                break
-            h.update(chunk)
-    digest = h.hexdigest()[:12]
+        data = f.read()
+    if full.lower().endswith((".js", ".css")):
+        data = data.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+    digest = hashlib.sha256(data).hexdigest()[:12]
     with _STATIC_DIGEST_LOCK:
         _STATIC_DIGEST_CACHE[key] = (st.st_mtime_ns, st.st_size, digest)
     return digest

@@ -26,14 +26,11 @@ _REF_RE = re.compile(
 
 
 def file_digest12(path):
-    h = hashlib.sha256()
     with open(path, "rb") as f:
-        while True:
-            chunk = f.read(256 * 1024)
-            if not chunk:
-                break
-            h.update(chunk)
-    return h.hexdigest()[:12]
+        data = f.read()
+    if path.lower().endswith((".js", ".css")):
+        data = data.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+    return hashlib.sha256(data).hexdigest()[:12]
 
 
 def collect_code_assets():
