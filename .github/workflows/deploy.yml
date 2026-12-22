@@ -87,6 +87,8 @@ jobs:
             PY_BIN="python3"
             if [ -x /opt/yexi/.venv/bin/python ]; then
               PY_BIN="/opt/yexi/.venv/bin/python"
+            elif [ -x /opt/yexi/venv/bin/python ]; then
+              PY_BIN="/opt/yexi/venv/bin/python"
             fi
             "$PY_BIN" -m pip install --require-hashes -r requirements.lock
             "$PY_BIN" backend/prebuild_web_assets.py || true
@@ -133,12 +135,7 @@ jobs:
             for attempt in 1 2 3 4 5 6; do
               home_code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 3 http://127.0.0.1:8000/) || home_code=000
               health_body=$(curl -sS --max-time 3 http://127.0.0.1:8000/api/health 2>/dev/null) || health_body=""
-              health_ok=$(printf '%s' "$health_body" | "$PY_BIN" -c 'import json,sys
-try:
- d=json.load(sys.stdin)
- print("1" if d.get("ok") is True and d.get("commit")==sys.argv[1] else "0")
-except Exception:
- print("0")' "$TESTED_SHA")
+              health_ok=$(printf '%s' "$health_body" | "$PY_BIN" -c 'import json,sys; s=sys.stdin.read(); d=json.loads(s) if s.strip() else {}; print("1" if isinstance(d, dict) and d.get("ok") is True and d.get("commit")==sys.argv[1] else "0")' "$TESTED_SHA" 2>/dev/null || echo 0)
               echo "attempt=$attempt home=$home_code health_ok=$health_ok"
               if [ "$home_code" = "200" ] && [ "$health_ok" = "1" ]; then
                 ready=1
@@ -183,9 +180,7 @@ except Exception:
         run: |
           code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 5 http://47.101.59.166:8000/)
           test "$code" = "200"
-          curl -fsS --max-time 5 http://47.101.59.166:8000/api/health | python -c 'import json,sys
-d=json.load(sys.stdin)
-assert d.get("ok") is True and d.get("commit") == sys.argv[1], d' "${{ github.sha }}"
+          curl -fsS --max-time 5 http://47.101.59.166:8000/api/health | python -c 'import json,sys; d=json.load(sys.stdin); assert d.get("ok") is True and d.get("commit") == sys.argv[1], d' "${{ github.sha }}"
 
       - name: 运行完整自检（含 APK 下载与接口校验）
         env:
