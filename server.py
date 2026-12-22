@@ -4034,6 +4034,7 @@ class Handler(BaseHTTPRequestHandler):
             if not user:
                 self.send_json({"error": "请先登录"}, 401)
                 return
+                phone=data.get("phone", ""),
             data = read_body(self)
             ok, msg, masked = auth_db.bind_phone(
                 user["id"], data.get("phone", ""), data.get("password", "")
