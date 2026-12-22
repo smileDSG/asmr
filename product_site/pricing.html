@@ -223,6 +223,74 @@
     z-index: 90;
   }
   .p-toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  .plan-hint, .plan-switch, .plan-mobile, .plan-summary { display: none; }
+  @media (max-width: 820px) {
+    .p-wrap { padding-inline: 0; }
+    .p-wrap .top { margin-inline: 20px; }
+    .p-hero { padding: 12px 0 4px; }
+    .p-hero h1 { margin: 0; font-size: 23px; letter-spacing: .09em; }
+    .p-hero p, .plan-wide, .p-card .p-badge, .p-card .p-sub { display: none; }
+    .plan-mobile { display: inline; }
+    .plan-hint {
+      display: flex; align-items: center; justify-content: center; gap: 10px;
+      font-size: 12px; color: #b5adbf; margin: -4px 0 16px; letter-spacing: .08em;
+    }
+    .plan-hint::before, .plan-hint::after {
+      content: ""; width: 24px; height: 1px; background: #b5adbf55;
+    }
+    .plan-switch { display: flex; justify-content: center; gap: clamp(12px, 6vw, 36px); }
+    .plan-switch button {
+      position: relative; padding: 0 4px; min-height: 46px; font: inherit; font-size: 14px;
+      color: #bdb6cb; background: none; border: 0; cursor: pointer;
+    }
+    .plan-switch button[aria-pressed=true] { color: #ffddb2; }
+    .plan-switch button[aria-pressed=true]::after {
+      content: ""; position: absolute; bottom: 2px; left: calc(50% - 11px);
+      width: 22px; height: 2px; background: currentColor; border-radius: 2px;
+    }
+    .p-grid {
+      --inset: max(8vw, (100% - 420px) / 2);
+      display: flex; gap: 12px; padding: 16px var(--inset) 24px;
+      overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x mandatory;
+      scrollbar-width: none; align-items: flex-start;
+    }
+    .p-grid::-webkit-scrollbar { display: none; }
+    .p-grid .p-card {
+      flex: 0 0 100%; min-width: 0; scroll-snap-align: center;
+      padding: 0 clamp(14px, 5vw, 24px) 18px; isolation: isolate; overflow: hidden;
+      background: #15121f; border: 1px solid #ffffff24; box-shadow: 0 8px 18px #0004;
+      opacity: .6; transition: opacity .2s;
+      --scene: url("img/night-lake-stars.webp");
+    }
+    .p-grid .featured { --scene: url("img/hero-soft-night.webp"); border-color: #e9b78370; }
+    .p-grid .p-card:last-child { --scene: url("img/wheat-sunset.webp"); }
+    .p-grid .p-card.selected, .p-card:focus-within { opacity: 1; }
+    .p-card::before {
+      content: ""; position: absolute; inset: 0 0 auto; height: 156px; z-index: -1;
+      background: linear-gradient(0deg,#15121f,transparent 62%), linear-gradient(90deg,#070817c9,transparent 94%), var(--scene) center / cover;
+    }
+    .p-name { margin: 21px 0 12px; font-size: 17px; text-shadow: 0 1px 5px #000; }
+    .p-price-main { font-size: 38px; font-variant-numeric: tabular-nums; text-shadow: 0 1px 7px #000; }
+    .p-price-main small { color: #fff7ed; }
+    .p-price-alt { color: #f8dfc0; margin: 9px 0 16px; min-height: 20px; text-shadow: 0 1px 4px #000; }
+    .p-sku-row { display: grid; grid-template-columns: repeat(2,1fr); gap: 8px; margin-bottom: 16px; }
+    .p-sku { border-radius: 12px; min-height: 45px; font-size: 13px; padding: 6px 2px; }
+    .p-sku.on { color: #ffe5be; border-color: #efc287; background: #efc2871c; }
+    .p-list { display: none; }
+    .p-list.plan-summary, .p-card:first-child .p-list { display: flex; gap: 8px; margin: 0 0 17px; color: #ded9e8; }
+    .p-card:first-child .p-list { gap: 13px; }
+    .p-cta { min-height: 46px; font-size: 15px; }
+    .p-cta.warm, #proBuyBtn { background: #efd0a6; border: 0; color: #241a12; }
+    @media (prefers-reduced-motion: reduce) { .p-grid .p-card { transition: none; } }
+  }
+  @media (max-width: 820px) and (max-height: 710px) {
+    .p-hero { display: none; }
+    .p-grid { padding-top: 10px; }
+    .p-name { margin: 14px 0 6px; }
+    .p-price-alt { margin: 6px 0 12px; }
+    .p-card::before { height: 128px; }
+    .p-list.plan-summary { gap: 6px; margin-bottom: 12px; }
+  }
 </style>
 </head>
 <body>
@@ -237,11 +305,16 @@
   </div>
 
   <header class="p-hero">
-    <h1>简单、克制、不打扰的会员方案</h1>
+    <h1><span class="plan-wide">简单、克制、不打扰的会员方案</span><span class="plan-mobile">选择你的方案</span></h1>
     <p>基础助眠永远无广告、随时能听；个人伴眠与创作者商用按需选择。</p>
   </header>
 
-  <section class="p-grid">
+  <nav class="plan-switch" aria-label="切换方案">
+    <button type="button" aria-pressed="false">免费版</button>
+    <button type="button" aria-pressed="true">伴眠会员</button>
+    <button type="button" aria-pressed="false">创作者商用</button>
+  </nav>
+  <section class="p-grid" aria-label="会员方案">
     <!-- 免费版 -->
     <div class="p-card">
       <span class="p-badge">免费起步</span>
@@ -261,14 +334,14 @@
     </div>
 
     <!-- 伴眠会员 -->
-    <div class="p-card featured">
+    <div class="p-card featured selected">
       <span class="p-badge">最受欢迎 · 主力方案</span>
       <h2 class="p-name">夜息 · 伴眠会员</h2>
       <p class="p-sub">面向高频失眠与深夜自习人群，彻底无限制</p>
       <div class="p-price-main" id="sleepPrice">¥39<small>/ 年</small></div>
-      <div class="p-price-alt" id="sleepNote">折合 ¥3.2/月 · 性价比首选</div>
+      <div class="p-price-alt" id="sleepNote">每月约 ¥3.25</div>
       <div class="p-sku-row" id="sleepSkus">
-        <button type="button" class="p-sku on" data-pid="sleep_year" data-price="¥39" data-unit="/ 年" data-note="折合 ¥3.2/月 · 性价比首选" data-label="伴眠年卡 ¥39">年卡 ¥39</button>
+        <button type="button" class="p-sku on" data-pid="sleep_year" data-price="¥39" data-unit="/ 年" data-note="每月约 ¥3.25" data-label="伴眠年卡 ¥39">年卡 ¥39</button>
         <button type="button" class="p-sku" data-pid="sleep_month" data-price="¥9.9" data-unit="/ 月" data-note="随用随开 · 不强制连续包月" data-label="伴眠月卡 ¥9.9">月卡 ¥9.9</button>
         <button type="button" class="p-sku" data-pid="sleep_week" data-price="¥3.9" data-unit="/ 7 天" data-note="轻量尝鲜 · 适合短期失眠或出差" data-label="体验周卡 ¥3.9">周卡 ¥3.9</button>
         <button type="button" class="p-sku" data-pid="sleep_lifetime" data-price="¥68" data-unit="/ 终身" data-note="早鸟限量买断 · 一次付费永久有效" data-label="早鸟永久买断 ¥68">买断 ¥68</button>
@@ -280,6 +353,12 @@
         <li>DIY 工坊支持 4 层空间叠混 + 入睡渐退曲线</li>
         <li>本机私密音频加密存放（纯本机零上传、防外泄）</li>
         <li>锁屏封面、蓝牙耳机盲操切声与全套模板</li>
+      </ul>
+      <ul class="p-list plan-summary">
+        <li>畅听全部 48 段声音，持续上新</li>
+        <li>不限次 AI 配声，支持多轮微调</li>
+        <li>四层混音与入睡渐退</li>
+        <li>跨设备同步收藏和偏好</li>
       </ul>
       <button type="button" class="p-cta warm" id="sleepBuyBtn">立即开通 · ¥39</button>
     </div>
@@ -298,22 +377,29 @@
         <button type="button" class="p-sku" data-pid="pro_year" data-price="¥198" data-unit="/ 年" data-note="全年不限次导出 · 立省 ¥150" data-label="商用年卡 ¥198">包年 ¥198</button>
       </div>
       <ul class="p-list">
-        <li>包含「伴眠会员」全部个人助眠权益</li>
+        <li>包月、包年含伴眠会员权益，次数包仅限商用导出</li>
         <li>一键导出 30 秒~5 分钟 <b>16-bit 立体声无损 WAV</b></li>
         <li>自动生成带编号的<b>《CC0 商用溯源凭证》</b></li>
         <li>已做 -32 dBFS 睡前响度校准与无缝闭合，免后期</li>
         <li>适用于短视频配乐、播客、独立游戏与门店播放</li>
       </ul>
+      <ul class="p-list plan-summary">
+        <li id="proScope">包月、包年含伴眠会员权益</li>
+        <li>30 秒、3 分钟或 5 分钟无损 WAV</li>
+        <li>每次导出附带编号溯源凭证</li>
+        <li>可用于视频、播客和门店播放</li>
+      </ul>
       <button type="button" class="p-cta ghost" id="proBuyBtn">立即开通 · ¥29</button>
     </div>
   </section>
+  <p class="plan-hint">左右滑动，比较方案</p>
 </div>
 
 <div class="p-toast" id="pToast"></div>
 <div class="tabbar"></div>
 
 <script src="auth_ui.js?v=5ba281cb58f8"></script>
-<script src="pay_ui.js?v=fb0b5b9493ea"></script>
+<script src="pay_ui.js?v=bf6406c0a589"></script>
 <script src="yexi_shell.js?v=31ca97588133"></script>
 <script src="yexi_catalog.js?v=0054c226e8dd"></script>
 <script>
@@ -342,11 +428,18 @@ function bindSkuGroup(wrapId, priceId, noteId, btnId) {
   var selectedPrice = "";
   var pills = wrap.querySelectorAll(".p-sku");
   function selectPill(el) {
-    for (var i = 0; i < pills.length; i++) pills[i].classList.toggle("on", pills[i] === el);
+    for (var i = 0; i < pills.length; i++) {
+      pills[i].classList.toggle("on", pills[i] === el);
+      pills[i].setAttribute("aria-pressed", String(pills[i] === el));
+    }
     var p = el.getAttribute("data-price") || "";
     var u = el.getAttribute("data-unit") || "";
     var n = el.getAttribute("data-note") || "";
     selectedPid = el.getAttribute("data-pid") || "";
+    if (wrapId === "proSkus") {
+      document.getElementById("proScope").textContent = /^(pro_once|pro_pack10)$/.test(selectedPid)
+        ? "仅含商用导出，不含伴眠会员" : "含伴眠会员权益，商用导出不限次";
+    }
     selectedPrice = p.replace(/^¥/, "");
     selectedLabel = el.getAttribute("data-label") || p;
     priceEl.innerHTML = p + "<small>" + u + "</small>";
@@ -363,11 +456,13 @@ function bindSkuGroup(wrapId, priceId, noteId, btnId) {
       return;
     }
     var oldText = btnEl.textContent;
+    pills.forEach(function(pill) { pill.disabled = true; });
     btnEl.disabled = true;
     btnEl.textContent = "下单中…";
     yPost("/api/pay/create", { product_id: selectedPid })
       .then(function(r) { return r.json().then(function(d) { return { code: r.status, data: d }; }); })
       .then(function(res) {
+        pills.forEach(function(pill) { pill.disabled = false; });
         btnEl.disabled = false;
         btnEl.textContent = oldText;
         var d = res.data || {};
@@ -382,12 +477,14 @@ function bindSkuGroup(wrapId, priceId, noteId, btnId) {
           return;
         }
         if (d.pay_url) {
-          location.href = d.pay_url;
+          if (typeof yPayNavigate === "function") yPayNavigate(d.pay_url);
+          else location.href = d.pay_url;
           return;
         }
         showPToast("已选择「" + selectedLabel + "」：" + (d.error || "收银台暂未配置"));
       })
       .catch(function() {
+        pills.forEach(function(pill) { pill.disabled = false; });
         btnEl.disabled = false;
         btnEl.textContent = oldText;
         showPToast("已选择「" + selectedLabel + "」：网络不稳，未连上收款服务");
@@ -397,6 +494,36 @@ function bindSkuGroup(wrapId, priceId, noteId, btnId) {
 
 bindSkuGroup("sleepSkus", "sleepPrice", "sleepNote", "sleepBuyBtn");
 bindSkuGroup("proSkus", "proPrice", "proNote", "proBuyBtn");
+
+(function() {
+  const rail = document.querySelector(".p-grid");
+  const tabs = Array.from(document.querySelectorAll(".plan-switch button"));
+  const cards = Array.from(rail.children);
+  const mobile = matchMedia("(max-width: 820px)");
+  let active = 1;
+  function highlight(index) {
+    active = index;
+    cards.forEach((card, i) => {
+      card.classList.toggle("selected", i === index);
+      tabs[i].setAttribute("aria-pressed", String(i === index));
+    });
+  }
+  function center(i, animate) {
+    if (!mobile.matches) return;
+    const left = cards[i].offsetLeft - (rail.clientWidth - cards[i].offsetWidth) / 2;
+    rail.scrollTo({left, behavior: animate && !matchMedia("(prefers-reduced-motion: reduce)").matches ? "smooth" : "auto"});
+    if (!animate) highlight(i);
+  }
+  tabs.forEach((tab, i) => tab.addEventListener("click", () => center(i, true)));
+  rail.addEventListener("scroll", () => {
+    if (!mobile.matches) return;
+    const midpoint = rail.scrollLeft + rail.clientWidth / 2;
+    const i = cards.findIndex(card => Math.abs(card.offsetLeft + card.offsetWidth / 2 - midpoint) <= card.offsetWidth / 2 + 7);
+    if (i >= 0 && i !== active) highlight(i);
+  }, {passive: true});
+  window.addEventListener("resize", () => center(active, false));
+  center(active, false);
+})();
 </script>
 </body>
 </html>

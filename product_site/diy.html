@@ -342,7 +342,7 @@
 </div>
 
 <div class="diy-panes" id="diyPanes">
-  <iframe id="paneMix" class="diy-pane on" src="index.html?embed=1&v=4" title="做底层" aria-hidden="false"></iframe>
+  <iframe id="paneMix" class="diy-pane on" src="index.html?embed=1&v=5" title="做底层" aria-hidden="false"></iframe>
   <iframe id="paneStitch" class="diy-pane" src="stitch.html?embed=1&v=4" title="做拼接" aria-hidden="true"></iframe>
 </div>
 
@@ -418,7 +418,7 @@ var diyParams = new URLSearchParams(location.search);
 var wanted = diyParams.get("pane");
 diyParams.delete("pane");
 diyParams.set("embed", "1");
-diyParams.set("v", "4");
+diyParams.set("v", "5");
 var mixSrc = "index.html?" + diyParams.toString() + (location.hash || "");
 if (paneMix.getAttribute("src") !== mixSrc) {
   paneMix.src = mixSrc;

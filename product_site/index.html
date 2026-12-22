@@ -1891,9 +1891,11 @@
   body.embedded .page-hero > .ph-row,
   body.embedded .page-hero > .ph-sub { display: none !important; }
   body.embedded .ph-presets { margin-top: 6px; }
-  /* 嵌在 tab 壳里时抽屉和独立页保持同样舒展高度 */
-  body.embedded #mobileDrawer { max-height: min(74dvh, calc(100dvh - 96px)); }
-  body.embedded #mobileDrawer .panel-view { max-height: calc(min(74dvh, calc(100dvh - 96px)) - 122px); }
+  @media (max-width: 619px) {
+    /* 嵌在 tab 壳里时抽屉和独立页保持同样舒展高度（仅手机端抽屉生效，避免桌面/平板右侧卡片溢出与页脚重叠） */
+    body.embedded #mobileDrawer { max-height: min(74dvh, calc(100dvh - 96px)); }
+    body.embedded #mobileDrawer .panel-view { max-height: calc(min(74dvh, calc(100dvh - 96px)) - 122px); }
+  }
   /* 6步引导高亮：3px 实线描边 + 双层光晕 + 持续呼吸，绝不能让用户找不到要点哪里 */
   .yexi-step-focus,
   .yexi-step-hold {
@@ -2371,7 +2373,7 @@
 <div class="tabbar"></div>
 
 <script src="auth_ui.js?v=5ba281cb58f8"></script>
-<script src="pay_ui.js?v=fb0b5b9493ea"></script>
+<script src="pay_ui.js?v=bf6406c0a589"></script>
 <script src="yexi_shell.js?v=31ca97588133"></script>
 <script src="yexi_local_sounds.js?v=563256f8b463"></script>
 <script src="yexi_catalog.js?v=0054c226e8dd"></script>
@@ -2567,6 +2569,7 @@ var remixMeta = null;
 var loggedUsername = "";
 var exportSeconds = 30;
 var lastCertId = "";
+var lastCertRecipe = "";
 
 var breathWrap = document.getElementById("breathWrap");
 var playBtn = document.getElementById("playBtn");
@@ -4778,22 +4781,8 @@ document.getElementById("doExportWavBtn").onclick = function() {
   var sec = exportSeconds;
 
   btn.disabled = true;
-  if (sec === 30 && mixer) {
-    setExpStatus('<span class="spin"></span>正在本地无损混音 30 秒 16-bit WAV…', false);
-    mixer.exportWav(payloadTracks, masterVolume, 30)
-      .then(function(blob) {
-        btn.disabled = false;
-        lastCertId = lastCertId || ("YX-CC0-" + new Date().toISOString().slice(0, 10).replace(/-/g, "") + "-LOCAL");
-        triggerBlobDownload(blob, safeTitle + "_30s.wav");
-        setExpStatus("已导出「" + safeTitle + "_30s.wav」（可同步下载下方 CC0 凭证）", false);
-      })
-      .catch(function(err) {
-        btn.disabled = false;
-        setExpStatus("本地渲染失败：" + (err && err.message ? err.message : "请重试"), true);
-      });
-    return;
-  }
-
+  var recipe = JSON.stringify([rawTitle, sec, payloadTracks]);
+  var certId = "";
   setExpStatus('<span class="spin"></span>正在服务端拼接 ' + sec + ' 秒 16-bit 立体声 WAV…', false);
   fetch(API + "/api/export_commercial", {
     method: "POST",
@@ -4809,11 +4798,13 @@ document.getElementById("doExportWavBtn").onclick = function() {
     }
     if (!res.ok) throw new Error("server " + res.status);
     var cid = res.headers.get("X-Yexi-Cert-Id");
-    if (cid) lastCertId = cid;
+    certId = cid || "";
     return res.blob();
   })
   .then(function(blob) {
     btn.disabled = false;
+    lastCertId = certId;
+    lastCertRecipe = recipe;
     triggerBlobDownload(blob, safeTitle + "_" + sec + "s.wav");
     setExpStatus("已导出「" + safeTitle + "_" + sec + "s.wav」" +
       (lastCertId ? (" · 凭证号 " + lastCertId) : ""), false);
@@ -4837,8 +4828,12 @@ document.getElementById("doExportCertBtn").onclick = function() {
   }
   var rawTitle = titleInputEl.value.trim() || buildAutoTitle();
   var safeTitle = rawTitle.replace(/[\\/:*?"<>|]/g, "_") || "夜息声景";
+  if (!lastCertId || lastCertRecipe !== JSON.stringify([rawTitle, exportSeconds, payloadTracks])) {
+    setExpStatus("请先导出当前配方和时长的商用 WAV，再下载对应凭证。", true);
+    return;
+  }
   var certHtml = yBuildCommercialCertHtml({
-    certId: lastCertId || undefined,
+    certId: lastCertId,
     title: rawTitle,
     author: loggedUsername || "夜息创作者",
     seconds: exportSeconds,

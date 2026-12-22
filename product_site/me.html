@@ -424,7 +424,7 @@
     <p class="guest-line" id="guestBanner" style="display:none">数据只存在这台机器的浏览器里 · <a href="auth.html?from=me.html">登录后跨设备同步</a></p>
     <p class="guest-line" id="recoveryBar" style="display:none"><span id="phoneStatusText">身份手机未绑定</span> · <a href="javascript:void(0)" id="bindPhoneBtn">绑定手机号</a> · <a href="javascript:void(0)" id="rotateRecBtn">生成 / 重置恢复码</a></p>
     <div id="phoneBindBox" style="display:none;margin-top:12px;padding:14px 16px;border-radius:14px;background:rgba(233,183,131,0.07);border:1px solid rgba(233,183,131,0.2);text-align:left">
-      <div style="font-size:12px;color:#e6cca6;line-height:1.65;margin-bottom:10px">绑定手机号作为身份验证凭证（暂不发短信验证码，加密存库）。忘记恢复码时，可凭账号 + 手机号重新获取恢复码。</div>
+      <div style="font-size:12px;color:#e6cca6;line-height:1.65;margin-bottom:10px">绑定手机号作为身份验证凭证（暂不发短信验证码，加密存库）。忘记密码时，可凭账号和绑定手机号直接重置密码。</div>
       <input type="tel" inputmode="numeric" maxlength="11" class="y-input" id="mePhoneInput" placeholder="请输入 11 位手机号">
       <div id="mePhonePwdRow" style="display:none">
         <input type="password" class="y-input" id="mePhonePwdInput" placeholder="请输入当前登录密码以确认更换" style="margin-top:8px">
@@ -436,7 +436,7 @@
       </div>
     </div>
     <div id="recKeyBox" style="display:none;margin-top:12px;padding:14px 16px;border-radius:14px;background:rgba(233,183,131,0.07);border:1px solid rgba(233,183,131,0.2);text-align:left">
-      <div style="font-size:12px;color:#e6cca6;line-height:1.65;margin-bottom:10px">⚠ 提示：此恢复码仅显示这一次，收起后无法再查看；忘记或用完后可凭绑定的手机号重新获取。</div>
+      <div style="font-size:12px;color:#e6cca6;line-height:1.65;margin-bottom:10px">⚠ 提示：此恢复码仅显示这一次，收起后无法再查看；遗失或用完后可在此重新生成。</div>
       <div id="recCodeResult" style="font-family:monospace;font-size:18px;letter-spacing:0.14em;color:#efe3d2;background:rgba(5,3,10,0.65);padding:10px 12px;border-radius:10px;text-align:center;margin-bottom:10px;user-select:all"></div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <button type="button" class="y-btn-ghost" id="meRecCopyBtn" style="flex:1;min-width:90px">复制恢复码</button>
@@ -532,7 +532,7 @@
 <div class="tabbar"></div>
 
 <script src="auth_ui.js?v=5ba281cb58f8"></script>
-<script src="pay_ui.js?v=fb0b5b9493ea"></script>
+<script src="pay_ui.js?v=bf6406c0a589"></script>
 <script src="yexi_shell.js?v=31ca97588133"></script>
 <script src="yexi_catalog.js?v=0054c226e8dd"></script>
 <script src="feedback_ui.js?v=9f58a72ac862"></script>
@@ -1850,12 +1850,11 @@ function loadEntitlement() {
     return;
   }
 
-  Promise.all([
-    yGet("/api/quota").then(function(r) { return r.json(); }),
-    yGet("/api/entitlement").then(function(r) { return r.json(); }).catch(function() { return {}; })
-  ]).then(function(results) {
-    var q = results[0] || {};
-    var entResp = results[1] || {};
+  yGet("/api/entitlement").then(function(r) {
+    if (!r.ok) throw new Error("entitlement");
+    return r.json();
+  }).then(function(entResp) {
+    var q = entResp.quota || {};
     var ent = entResp.entitlements || {};
     var commercial = ent.commercial && ent.commercial.active;
     var fl = typeof q.free_left === "number" ? q.free_left : 0;
@@ -1863,9 +1862,15 @@ function loadEntitlement() {
     var pl = typeof q.paid_left === "number" ? q.paid_left : 0;
     var tl = typeof q.total_left === "number" ? q.total_left : (fl + pl);
 
+    var cq = ent.commercial_quota || {};
+    var balance = entResp.commercial_available === false ? "商用次数暂时无法查询"
+      : "商用导出剩余 " + (cq.active ? Number(cq.quota) : 0) + " 次";
     if (commercial) {
-      titleEl.textContent = "全库永久 · 商用授权已开通";
-      descEl.textContent = "永久有效 · 全部素材可用 · 生成不限次";
+      titleEl.textContent = "商用授权已开通 · 不限次导出";
+      var until = ent.commercial.expire_at;
+      descEl.textContent = (until ? "有效期至 " + formatExpire(until) : "有效期请在支付宝查看")
+        + (q.unlimited ? " · 全库可用 · 生成不限次" : "")
+        + (cq.active ? " · 次数包剩余 " + cq.quota + " 次" : "");
       btnEl.style.display = "none";
       return;
     }
@@ -1874,7 +1879,8 @@ function loadEntitlement() {
       titleEl.textContent = "全库已解锁 · 不限次生成";
       var uParts = [];
       if (q.catalog_expire_at) uParts.push("有效期至 " + formatExpire(q.catalog_expire_at));
-      else uParts.push("永久有效");
+      else uParts.push(q.catalog_lifetime ? "终身买断" : "有效期请在支付宝查看");
+      uParts.push(balance);
       uParts.push("全部 48 段素材可用 · 生成不限次");
       descEl.textContent = uParts.join(" · ");
       btnEl.style.display = "";
@@ -1899,6 +1905,7 @@ function loadEntitlement() {
       titleEl.textContent = "免费版 · 今日剩 " + fl + "/" + flim + " 次";
       btnEl.textContent = "解锁全库 / 加次数";
     }
+    parts.unshift(balance);
     parts.push("每次生成送 3 次 AI 修改，用完后 1 次机会换 2 次改");
     descEl.textContent = parts.join(" · ");
     btnEl.style.display = "";
@@ -1910,6 +1917,7 @@ function loadEntitlement() {
 
 loadHub();
 loadEntitlement();
+window.addEventListener("pageshow", function(e) { if (e.persisted) loadEntitlement(); });
 </script>
 </body>
 </html>

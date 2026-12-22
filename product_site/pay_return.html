@@ -120,6 +120,7 @@ function renderQuota(ent, quota) {
   if (ent && ent.commercial && ent.commercial.active) {
     parts.push("商用授权已开通");
   }
+  if (ent && ent.commercial_quota && ent.commercial_quota.active) parts.push("商用导出剩余 " + ent.commercial_quota.quota + " 次");
   el.textContent = parts.join(" · ");
 }
 
@@ -128,29 +129,21 @@ function pollNowpay() {
     setWait("登录状态掉了，重新登录后可以在「我的」里查看。");
     return;
   }
-  yGet("/api/quota")
-    .then(function (r) { return r.json(); })
-    .then(function (q) {
-      renderQuota(null, q);
-      if (q && ((typeof q.paid_left === "number" && q.paid_left > 0) || q.unlimited)) {
-        var cnt = typeof q.paid_left === "number" ? q.paid_left : 0;
-        setDone(cnt > 0
-          ? ("付款成功，当前共有 " + cnt + " 次已购生成次数（并已解锁全库）。")
-          : "付款成功，全库与不限次权益已生效。");
+  if (!orderNo) { setWait("缺少订单号，请在「我的」核对权益。"); return; }
+  yGet("/api/nowpay/order?order=" + encodeURIComponent(orderNo))
+    .then(function(r) { if (!r.ok) throw new Error("order"); return r.json(); })
+    .then(function(order) {
+      if (order.paid && order.active) {
+        setDone("支付宝已确认本笔付款，权益已生效。");
+        yGet("/api/entitlement").then(function(r) { return r.json(); })
+          .then(function(d) { renderQuota(d.entitlements, d.quota); }).catch(function() {});
         return;
       }
-      tries = tries + 1;
-      if (tries < 8) {
-        setWait("支付刚到，系统在同步到账（" + tries + "/8）…");
-        setTimeout(pollNowpay, 1600);
-      } else {
-        setWait("还没查到即刻收余额同步。如果已扣款，回到「我的」或「AI 配声」刷新即可看到。");
-      }
-    })
-    .catch(function () {
-      tries = tries + 1;
-      if (tries < 8) setTimeout(pollNowpay, 1600);
-      else setWait("网络不稳，暂时查不到结果。");
+      setWait(order.paid ? "已付款，权益同步中，请勿重复支付。" : "尚未确认本笔付款，请稍后再查。");
+      if (++tries < 40) setTimeout(pollNowpay, 3000);
+    }).catch(function() {
+      setWait("暂时无法核对订单，请稍后刷新，勿重复付款。");
+      if (++tries < 40) setTimeout(pollNowpay, 3000);
     });
 }
 

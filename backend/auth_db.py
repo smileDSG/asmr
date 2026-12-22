@@ -17,6 +17,7 @@ import secrets
 import sqlite3
 import threading
 import time
+import unicodedata
 
 import storage_paths
 
@@ -322,11 +323,35 @@ def verify_password(password, stored):
         return False
 
 
+def _is_emoji_modifier_or_joiner(ch):
+    code = ord(ch)
+    return (
+        ch in ("\u200d", "\ufe0e", "\ufe0f", "\u20e3")
+        or 0xE0020 <= code <= 0xE007F
+    )
+
+
+def _is_valid_username_char(ch):
+    code = ord(ch)
+    if ch.isalnum() or ch in "_-":
+        return True
+    if unicodedata.category(ch) == "So":
+        return True
+    if 0x1F3FB <= code <= 0x1F3FF:
+        return True
+    return _is_emoji_modifier_or_joiner(ch)
+
+
 def valid_username(username):
     if not isinstance(username, str):
         return False
     n = username.strip()
-    return 2 <= len(n) <= 32 and all(c.isalnum() or c in "_-" for c in n)
+    if len(n) > 32 or any(c.isspace() for c in n):
+        return False
+    if not all(_is_valid_username_char(c) for c in n):
+        return False
+    visible = sum(1 for c in n if not _is_emoji_modifier_or_joiner(c))
+    return visible >= 2
 
 
 def valid_password(password):
@@ -371,7 +396,7 @@ def register_with_recovery(username, password, phone=""):
     # 返回 (ok, message, recovery_code)
     username = (username or "").strip()
     if not valid_username(username):
-        return False, "用户名需 2-32 位，只能用字母数字下划线和短横线", ""
+        return False, "用户名需 2-32 位，支持中英文、数字、下划线、短横线和 emoji", ""
     if not valid_password(password):
         return False, "密码需 8-128 位", ""
 
@@ -417,13 +442,18 @@ def rotate_recovery_code(user_id):
         conn.close()
 
 
-def reset_password_with_recovery(username, recovery_code, new_password):
-    # 返回 (ok, message, new_recovery_code)
-    generic = "用户名或恢复码不对"
+def reset_password_with_recovery(username, recovery_code, new_password, *, phone=""):
     username = (username or "").strip()
-    norm_code = _norm_recovery_code(recovery_code)
-    if not username or not norm_code:
-        return False, "请填好用户名和恢复码", ""
+    if not username or bool(phone) == bool(recovery_code):
+        return False, "请填写用户名并选择一种找回方式", ""
+    if phone:
+        credential = _norm_phone(phone)
+        if not valid_phone(credential):
+            return False, "请输入正确的 11 位手机号", ""
+        generic = "用户名或手机号不对"
+    else:
+        credential = _norm_recovery_code(recovery_code)
+        generic = "用户名或恢复码不对"
     if not valid_password(new_password):
         return False, "新密码需 8-128 位", ""
 
@@ -432,18 +462,21 @@ def reset_password_with_recovery(username, recovery_code, new_password):
         if is_locked(conn, username):
             return False, "尝试次数太多，请 15 分钟后再试", ""
         row = conn.execute(
-            "SELECT id, recovery_hash FROM users WHERE username=?",
+            "SELECT id, recovery_hash, phone_hash FROM users WHERE username=?",
             (username,),
         ).fetchone()
-        if not row or not row[1] or not verify_password(norm_code, row[1]):
+        stored = row[2 if phone else 1] if row else None
+        if not stored or not verify_password(credential, stored):
             note_failed(conn, username)
             return False, generic, ""
 
         uid = row[0]
         conn.execute(
-            "UPDATE users SET password_hash=?, recovery_hash='' WHERE id=?",
-            (hash_password(new_password), uid),
+            "UPDATE users SET password_hash=?, recovery_hash=? WHERE id=? AND recovery_hash=? AND phone_hash=?",
+            (hash_password(new_password), row[1] if phone else "", uid, row[1], row[2]),
         )
+        if not conn.execute("SELECT changes()").fetchone()[0]:
+            return False, generic, ""
         # 重置密码后清除旧会话，防旧设备继续保持登录
         conn.execute("DELETE FROM sessions WHERE user_id=?", (uid,))
         conn.execute("DELETE FROM login_attempts WHERE username=?", (username,))
@@ -521,41 +554,6 @@ def admin_bind_phone(username, phone):
         conn.execute("DELETE FROM login_attempts WHERE username=?", (username,))
         conn.commit()
         return True, "已为该账号绑定手机号", masked
-    finally:
-        conn.close()
-
-
-def claim_recovery_code_by_phone(username, phone):
-    generic = "用户名或手机号不对"
-    username = (username or "").strip()
-    norm = _norm_phone(phone)
-    if not username or not norm:
-        return False, "请填好用户名和手机号", ""
-    if not valid_phone(norm):
-        return False, "请输入正确的 11 位手机号", ""
-
-    conn = connect()
-    try:
-        if is_locked(conn, username):
-            return False, "尝试次数太多，请 15 分钟后再试", ""
-        row = conn.execute(
-            "SELECT id, phone_hash FROM users WHERE username=?",
-            (username,),
-        ).fetchone()
-        if not row or not row[1] or not verify_password(norm, row[1]):
-            note_failed(conn, username)
-            return False, generic, ""
-
-        uid = row[0]
-        code = generate_recovery_code()
-        rec_hash = hash_password(_norm_recovery_code(code))
-        conn.execute(
-            "UPDATE users SET recovery_hash=? WHERE id=?",
-            (rec_hash, uid),
-        )
-        conn.execute("DELETE FROM login_attempts WHERE username=?", (username,))
-        conn.commit()
-        return True, "身份验证通过，已生成新的恢复码", code
     finally:
         conn.close()
 

@@ -186,7 +186,7 @@ def purchase_create(user_id, product_key, sku_id=""):
     # 付完不自动跳回也没关系，权益一律靠 quota.query 查余额确认。
     cb = callback_url()
     if cb.startswith("https://"):
-        biz["callback_url"] = cb
+        biz["callback_url"] = cb + ("&" if "?" in cb else "?") + "nowpay=1&order=" + biz["out_request_no"]
     if sku_id:
         biz["sku_id"] = sku_id
     result = _call(M_PURCHASE, biz)
@@ -197,7 +197,9 @@ def purchase_create(user_id, product_key, sku_id=""):
         m = re.search(r"purchaseLinkId=([^&]+)", purchase_url)
         if m:
             link_id = urllib.parse.unquote(m.group(1))
+        result["order_id"] = biz["out_request_no"]
         _save_order({
+            "product_key": product_key,
             "out_request_no": biz["out_request_no"],
             "out_product_id": out_product_id,
             "external_buyer_id": str(user_id),
@@ -220,8 +222,9 @@ def _save_order(rec):
                 with open(ORDERS_FILE, "r", encoding="utf-8") as f:
                     orders = json.load(f)
             orders.append(rec)
-            # 只留最近 200 条，够比赛用了
-            orders = orders[-200:]
+            # Retain every recent order even during bursts.
+            cutoff = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(time.time() - 7 * 86400))
+            orders = [o for o in orders[:-200] if o.get("created_at", "") >= cutoff] + orders[-200:]
             tmp = os.path.join(
                 os.path.dirname(ORDERS_FILE),
                 f".nowpay_orders.{secrets.token_hex(4)}.tmp",
@@ -236,6 +239,8 @@ def _save_order(rec):
             except OSError:
                 pass
         print("[nowpay] 保存订单记录失败：" + str(e), flush=True)
+        # 保存失败时不能返回无法核对的收银台链接。
+        raise
 
 
 def _request_no(prefix):
@@ -347,3 +352,34 @@ def list_orders():
             return json.load(f)
     except Exception:
         return []
+
+
+def buyer_order(buyer, order_id):
+    if not order_id:
+        return None
+    return next((o for o in reversed(list_orders())
+                 if o.get("external_buyer_id") == str(buyer)
+                 and o.get("out_request_no") == order_id), None)
+
+
+def order_status(rec):
+    result = purchase_query(rec)
+    if str(result.get("code")) != "10000":
+        raise ValueError("purchase query failed")
+    status = result.get("purchase_status", "")
+    paid = status == "SUCCESS"
+    ready = False
+    key = next((k for k, v in products_config().items()
+                if v.get("out_product_id") == rec["out_product_id"]
+                and v.get("sku_id", "") == rec.get("sku_id", "")), None)
+    if paid and key:
+        try:
+            buyer = rec["external_buyer_id"]
+            if products_config()[key].get("billing_mode") == "QUANTITY":
+                q = quota_query(buyer, key)
+                ready = str(q.get("code")) == "10000" and int(q.get("remaining") or 0) > 0
+            else:
+                ready = purchase_consult(buyer, key).get("decision") == "ALLOW"
+        except Exception:
+            ready = False
+    return {"paid": paid, "active": ready, "product": key, "purchase_status": status}

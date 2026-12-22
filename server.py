@@ -2,6 +2,7 @@
 # key 只在这个文件所在的服务端读取，绝不发给浏览器
 # 只用标准库 http.server，不装 Flask
 
+import contextlib
 import gzip
 import http.cookies
 import json
@@ -14,6 +15,7 @@ import re
 import secrets
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
 import traceback
@@ -135,8 +137,16 @@ def _hotlink_blocked(handler):
     return True
 
 
+from collections import OrderedDict
+
 _STATIC_DIGEST_LOCK = threading.Lock()
 _STATIC_DIGEST_CACHE = {}  # path -> (mtime_ns, size, digest12)
+_STATIC_GZIP_LOCK = threading.Lock()
+_STATIC_GZIP_CACHE = OrderedDict()  # (full, mtime_ns, size) -> bytes
+_STATIC_GZIP_TOTAL_BYTES = 0
+_STATIC_GZIP_MAX_ITEMS = 64
+_STATIC_GZIP_MAX_FILE_BYTES = 1024 * 1024
+_STATIC_GZIP_MAX_TOTAL_BYTES = 8 * 1024 * 1024
 _FINGERPRINT_ASSET_RE = re.compile(r"^(.+)\.([0-9a-f]{12})\.(js|css)$", re.I)
 
 _ACTIVE_STREAMS_LOCK = threading.Lock()
@@ -336,11 +346,35 @@ def serve_static(handler, path):
         return
 
     # gzip：小中体积文本类资源压缩后再发，体积通常能省 60%~75%。
+    # 对 <= 1MB 的文本资源做有界内存缓存，避免重复读盘和反复压缩。
     # 图片/音频/APK 直接分块流式传输，不占大块内存。
     if is_text and "gzip" in accept_encoding and 512 < file_size <= 4 * 1024 * 1024:
-        with open(full, "rb") as f:
-            raw_body = f.read()
-        gz_body = gzip.compress(raw_body, compresslevel=6)
+        gz_body = None
+        cache_key = None
+        if file_size <= _STATIC_GZIP_MAX_FILE_BYTES:
+            cache_key = (full, st.st_mtime_ns, st.st_size)
+            with _STATIC_GZIP_LOCK:
+                cached = _STATIC_GZIP_CACHE.get(cache_key)
+                if cached is not None:
+                    gz_body = cached
+        if gz_body is None:
+            with open(full, "rb") as f:
+                raw_body = f.read()
+            gz_body = gzip.compress(raw_body, compresslevel=6)
+            if cache_key is not None and len(gz_body) <= _STATIC_GZIP_MAX_TOTAL_BYTES:
+                with _STATIC_GZIP_LOCK:
+                    global _STATIC_GZIP_TOTAL_BYTES
+                    old = _STATIC_GZIP_CACHE.pop(cache_key, None)
+                    if old is not None:
+                        _STATIC_GZIP_TOTAL_BYTES -= len(old)
+                    while (
+                        len(_STATIC_GZIP_CACHE) >= _STATIC_GZIP_MAX_ITEMS
+                        or _STATIC_GZIP_TOTAL_BYTES + len(gz_body) > _STATIC_GZIP_MAX_TOTAL_BYTES
+                    ) and _STATIC_GZIP_CACHE:
+                        _, oldest_val = _STATIC_GZIP_CACHE.popitem(last=False)
+                        _STATIC_GZIP_TOTAL_BYTES -= len(oldest_val)
+                    _STATIC_GZIP_CACHE[cache_key] = gz_body
+                    _STATIC_GZIP_TOTAL_BYTES += len(gz_body)
         handler.send_response(200)
         handler.send_header("Content-Type", ctype)
         handler.send_header("Content-Length", str(len(gz_body)))
@@ -867,74 +901,75 @@ def _render_intermittent_track(path, frames, sr, density):
 
 def render_core(items, seconds, apply_fades=True, seamless_loop=False):
     # 按配比、恒定响度对齐与声像拼一段成品，零音质处理
-    import numpy as np
+    with _audio_work_slot():
+        import numpy as np
 
-    t0 = time.monotonic()
-    sr = 44100
-    frames = max(1, int(round(sr * float(seconds))))
-    xfade = min(int(sr * 1.5), frames // 6) if seamless_loop else 0
-    render_frames = frames + xfade
-    mix = np.zeros((render_frames, 2), dtype="float32")
-    active_count = sum(
-        1
-        for raw in items
-        if _normalize_track_spec(raw)["rel"] and _normalize_track_spec(raw)["weight"] > 0
-    )
-    for raw in items:
-        spec = _normalize_track_spec(raw)
-        rel = spec["rel"]
-        w = spec["weight"]
-        if not rel or w <= 0:
-            continue
-        path = os.path.join(BASE, rel)
-        if not os.path.exists(path):
-            continue
-        if spec["mode"] == "intermittent" and active_count > 1:
-            seg = _render_intermittent_track(path, render_frames, sr, spec["density"])
+        t0 = time.monotonic()
+        sr = 44100
+        frames = max(1, int(round(sr * float(seconds))))
+        xfade = min(int(sr * 1.5), frames // 6) if seamless_loop else 0
+        render_frames = frames + xfade
+        mix = np.zeros((render_frames, 2), dtype="float32")
+        active_count = sum(
+            1
+            for raw in items
+            if _normalize_track_spec(raw)["rel"] and _normalize_track_spec(raw)["weight"] > 0
+        )
+        for raw in items:
+            spec = _normalize_track_spec(raw)
+            rel = spec["rel"]
+            w = spec["weight"]
+            if not rel or w <= 0:
+                continue
+            path = os.path.join(BASE, rel)
+            if not os.path.exists(path):
+                continue
+            if spec["mode"] == "intermittent" and active_count > 1:
+                seg = _render_intermittent_track(path, render_frames, sr, spec["density"])
+            else:
+                seg = executor.load_loop(path, render_frames, sr)
+                cal_gain = _calc_active_rms_gain(seg, sr)
+                seg = seg * cal_gain
+
+            pan = spec["pan"]
+            if abs(pan) > 1e-4:
+                theta = (pan + 1.0) * np.pi / 4.0
+                left_gain = float(np.cos(theta) * np.sqrt(2.0))
+                right_gain = float(np.sin(theta) * np.sqrt(2.0))
+                seg = seg.copy()
+                seg[:, 0] *= left_gain
+                seg[:, 1] *= right_gain
+
+            mix += seg * w
+
+        # 用多渲染出来的 xfade 尾段与头段做等功率余弦闭合，去掉首尾归零淡入淡出，使 <audio loop> 彻底无缝
+        if seamless_loop and xfade > 64 and len(mix) >= frames + xfade:
+            theta = np.linspace(0.0, np.pi * 0.5, xfade, dtype="float32")[:, None]
+            tail = mix[frames:frames + xfade].copy()
+            head = mix[:xfade].copy()
+            mix = mix[:frames].copy()
+            mix[:xfade] = head * np.sin(theta) + tail * np.cos(theta)
         else:
-            seg = executor.load_loop(path, render_frames, sr)
-            cal_gain = _calc_active_rms_gain(seg, sr)
-            seg = seg * cal_gain
+            mix = mix[:frames]
 
-        pan = spec["pan"]
-        if abs(pan) > 1e-4:
-            theta = (pan + 1.0) * np.pi / 4.0
-            left_gain = float(np.cos(theta) * np.sqrt(2.0))
-            right_gain = float(np.sin(theta) * np.sqrt(2.0))
-            seg = seg.copy()
-            seg[:, 0] *= left_gain
-            seg[:, 1] *= right_gain
+        mix_rms = float(np.sqrt(np.mean(mix**2))) if len(mix) > 0 else 0.0
+        if mix_rms > 1e-6:
+            mix_gain = _clamp(0.025 / mix_rms, 0.25, 4.0)
+            mix_peak = float(np.max(np.abs(mix)))
+            if mix_peak > 1e-6 and mix_peak * mix_gain > 0.85:
+                mix_gain = max(0.20, 0.85 / mix_peak)
+            mix = mix * mix_gain
 
-        mix += seg * w
-
-    # 用多渲染出来的 xfade 尾段与头段做等功率余弦闭合，去掉首尾归零淡入淡出，使 <audio loop> 彻底无缝
-    if seamless_loop and xfade > 64 and len(mix) >= frames + xfade:
-        theta = np.linspace(0.0, np.pi * 0.5, xfade, dtype="float32")[:, None]
-        tail = mix[frames:frames + xfade].copy()
-        head = mix[:xfade].copy()
-        mix = mix[:frames].copy()
-        mix[:xfade] = head * np.sin(theta) + tail * np.cos(theta)
-    else:
-        mix = mix[:frames]
-
-    mix_rms = float(np.sqrt(np.mean(mix**2))) if len(mix) > 0 else 0.0
-    if mix_rms > 1e-6:
-        mix_gain = _clamp(0.025 / mix_rms, 0.25, 4.0)
-        mix_peak = float(np.max(np.abs(mix)))
-        if mix_peak > 1e-6 and mix_peak * mix_gain > 0.85:
-            mix_gain = max(0.20, 0.85 / mix_peak)
-        mix = mix * mix_gain
-
-    peak = float(np.max(np.abs(mix))) if len(mix) > 0 else 0.0
-    if peak > 0.95:
-        mix = mix * (0.95 / peak)
-    if apply_fades and not seamless_loop:
-        fi = min(int(sr * 0.5), frames // 2)
-        if fi > 0:
-            mix[:fi] *= np.linspace(0, 1, fi, dtype="float32")[:, None]
-            mix[-fi:] *= np.linspace(1, 0, fi, dtype="float32")[:, None]
-    _record_perf("audio_render", (time.monotonic() - t0) * 1000.0)
-    return mix, sr
+        peak = float(np.max(np.abs(mix))) if len(mix) > 0 else 0.0
+        if peak > 0.95:
+            mix = mix * (0.95 / peak)
+        if apply_fades and not seamless_loop:
+            fi = min(int(sr * 0.5), frames // 2)
+            if fi > 0:
+                mix[:fi] *= np.linspace(0, 1, fi, dtype="float32")[:, None]
+                mix[-fi:] *= np.linspace(1, 0, fi, dtype="float32")[:, None]
+        _record_perf("audio_render", (time.monotonic() - t0) * 1000.0)
+        return mix, sr
 
 
 def render(items, seconds):
@@ -996,113 +1031,114 @@ def _segments_contain_premium(segments):
 
 def render_timeline_excerpt(raw_segments, start_sec=0.0, seconds=20, sr=44100):
     """按拼接作品的真实时间线与转场设置渲染指定区间 [start_sec, start_sec + seconds)。"""
-    import numpy as np
+    with _audio_work_slot():
+        import numpy as np
 
-    t0 = time.monotonic()
-    segs = _normalize_timeline_segments(raw_segments)
-    out_frames = max(1, int(round(sr * max(1.0, float(seconds)))))
-    if not segs:
-        return np.zeros((out_frames, 2), dtype="float32"), sr
+        t0 = time.monotonic()
+        segs = _normalize_timeline_segments(raw_segments)
+        out_frames = max(1, int(round(sr * max(1.0, float(seconds)))))
+        if not segs:
+            return np.zeros((out_frames, 2), dtype="float32"), sr
 
-    if len(segs) == 1:
-        return render_core(segs[0]["tracks"], seconds, apply_fades=True)
+        if len(segs) == 1:
+            return render_core(segs[0]["tracks"], seconds, apply_fades=True)
 
-    total_sec = sum(s["duration_sec"] for s in segs)
-    if total_sec <= 0:
-        return np.zeros((out_frames, 2), dtype="float32"), sr
+        total_sec = sum(s["duration_sec"] for s in segs)
+        if total_sec <= 0:
+            return np.zeros((out_frames, 2), dtype="float32"), sr
 
-    win_start = float(start_sec) % total_sec
-    win_dur = max(1.0, float(seconds))
-    win_end = win_start + win_dur
+        win_start = float(start_sec) % total_sec
+        win_dur = max(1.0, float(seconds))
+        win_end = win_start + win_dur
 
-    # 展开循环时间线到覆盖 [win_start, win_end] 以及邻近转场边界
-    max_half_fade = 6.5
-    spans = []
-    cycle = 0
-    cursor = 0.0
-    while cursor < win_end + max_half_fade and cycle < 20:
-        for idx, seg in enumerate(segs):
-            dur = seg["duration_sec"]
-            s0 = cursor
-            s1 = cursor + dur
-            spans.append((s0, s1, seg, idx))
-            cursor = s1
-            if cursor >= win_end + max_half_fade:
-                break
-        cycle += 1
+        # 展开循环时间线到覆盖 [win_start, win_end] 以及邻近转场边界
+        max_half_fade = 6.5
+        spans = []
+        cycle = 0
+        cursor = 0.0
+        while cursor < win_end + max_half_fade and cycle < 20:
+            for idx, seg in enumerate(segs):
+                dur = seg["duration_sec"]
+                s0 = cursor
+                s1 = cursor + dur
+                spans.append((s0, s1, seg, idx))
+                cursor = s1
+                if cursor >= win_end + max_half_fade:
+                    break
+            cycle += 1
 
-    # 对相邻 span 计算交界半宽（由后一段的 transition/fade_sec 决定）
-    boundaries = []
-    for k in range(len(spans) - 1):
-        prev_s0, prev_s1, prev_seg, _ = spans[k]
-        next_s0, next_s1, next_seg, _ = spans[k + 1]
-        trans = next_seg["transition"]
-        raw_fade = 0.15 if trans == "cut" else next_seg["fade_sec"]
-        fade_sec = min(raw_fade, prev_seg["duration_sec"] * 0.45, next_seg["duration_sec"] * 0.45)
-        boundaries.append((prev_s1, trans, max(0.05, fade_sec)))
+        # 对相邻 span 计算交界半宽（由后一段的 transition/fade_sec 决定）
+        boundaries = []
+        for k in range(len(spans) - 1):
+            prev_s0, prev_s1, prev_seg, _ = spans[k]
+            next_s0, next_s1, next_seg, _ = spans[k + 1]
+            trans = next_seg["transition"]
+            raw_fade = 0.15 if trans == "cut" else next_seg["fade_sec"]
+            fade_sec = min(raw_fade, prev_seg["duration_sec"] * 0.45, next_seg["duration_sec"] * 0.45)
+            boundaries.append((prev_s1, trans, max(0.05, fade_sec)))
 
-    out = np.zeros((out_frames, 2), dtype="float32")
-    for k, (s0, s1, seg, _) in enumerate(spans):
-        in_half = boundaries[k - 1][2] * 0.5 if k > 0 else 0.0
-        out_half = boundaries[k][2] * 0.5 if k < len(boundaries) else 0.0
-        eff_start = s0 - in_half
-        eff_end = s1 + out_half
-        ov_start = max(win_start, eff_start)
-        ov_end = min(win_end, eff_end)
-        if ov_end <= ov_start + 1e-4:
-            continue
+        out = np.zeros((out_frames, 2), dtype="float32")
+        for k, (s0, s1, seg, _) in enumerate(spans):
+            in_half = boundaries[k - 1][2] * 0.5 if k > 0 else 0.0
+            out_half = boundaries[k][2] * 0.5 if k < len(boundaries) else 0.0
+            eff_start = s0 - in_half
+            eff_end = s1 + out_half
+            ov_start = max(win_start, eff_start)
+            ov_end = min(win_end, eff_end)
+            if ov_end <= ov_start + 1e-4:
+                continue
 
-        slice_dur = ov_end - ov_start
-        seg_audio, _ = render_core(seg["tracks"], slice_dur, apply_fades=False)
-        n = len(seg_audio)
-        dst0 = max(0, int(round((ov_start - win_start) * sr)))
-        n = min(n, out_frames - dst0)
-        if n <= 0:
-            continue
-        seg_audio = seg_audio[:n].copy()
+            slice_dur = ov_end - ov_start
+            seg_audio, _ = render_core(seg["tracks"], slice_dur, apply_fades=False)
+            n = len(seg_audio)
+            dst0 = max(0, int(round((ov_start - win_start) * sr)))
+            n = min(n, out_frames - dst0)
+            if n <= 0:
+                continue
+            seg_audio = seg_audio[:n].copy()
 
-        # 入场包络（受前一个边界影响）
-        if k > 0:
-            b_t, b_trans, b_fade = boundaries[k - 1]
-            fade_s = b_t - b_fade * 0.5
-            fade_e = b_t + b_fade * 0.5
-            if ov_start < fade_e and ov_end > fade_s:
-                t_grid = ov_start + np.arange(n, dtype="float32") / float(sr)
-                if b_trans == "dip":
-                    # dip：前半段旧声淡出，后半段新声从 b_t 开始淡入
-                    u = np.clip((t_grid - b_t) / max(0.05, b_fade * 0.5), 0.0, 1.0)
-                    env = np.sin(u * (np.pi * 0.5))
-                else:
-                    u = np.clip((t_grid - fade_s) / max(0.05, b_fade), 0.0, 1.0)
-                    env = np.sin(u * (np.pi * 0.5))
-                seg_audio *= env[:, None]
+            # 入场包络（受前一个边界影响）
+            if k > 0:
+                b_t, b_trans, b_fade = boundaries[k - 1]
+                fade_s = b_t - b_fade * 0.5
+                fade_e = b_t + b_fade * 0.5
+                if ov_start < fade_e and ov_end > fade_s:
+                    t_grid = ov_start + np.arange(n, dtype="float32") / float(sr)
+                    if b_trans == "dip":
+                        # dip：前半段旧声淡出，后半段新声从 b_t 开始淡入
+                        u = np.clip((t_grid - b_t) / max(0.05, b_fade * 0.5), 0.0, 1.0)
+                        env = np.sin(u * (np.pi * 0.5))
+                    else:
+                        u = np.clip((t_grid - fade_s) / max(0.05, b_fade), 0.0, 1.0)
+                        env = np.sin(u * (np.pi * 0.5))
+                    seg_audio *= env[:, None]
 
-        # 出场包络（受后一个边界影响）
-        if k < len(boundaries):
-            b_t, b_trans, b_fade = boundaries[k]
-            fade_s = b_t - b_fade * 0.5
-            fade_e = b_t + b_fade * 0.5
-            if ov_start < fade_e and ov_end > fade_s:
-                t_grid = ov_start + np.arange(n, dtype="float32") / float(sr)
-                if b_trans == "dip":
-                    u = np.clip((t_grid - fade_s) / max(0.05, b_fade * 0.5), 0.0, 1.0)
-                    env = np.cos(u * (np.pi * 0.5))
-                else:
-                    u = np.clip((t_grid - fade_s) / max(0.05, b_fade), 0.0, 1.0)
-                    env = np.cos(u * (np.pi * 0.5))
-                seg_audio *= env[:, None]
+            # 出场包络（受后一个边界影响）
+            if k < len(boundaries):
+                b_t, b_trans, b_fade = boundaries[k]
+                fade_s = b_t - b_fade * 0.5
+                fade_e = b_t + b_fade * 0.5
+                if ov_start < fade_e and ov_end > fade_s:
+                    t_grid = ov_start + np.arange(n, dtype="float32") / float(sr)
+                    if b_trans == "dip":
+                        u = np.clip((t_grid - fade_s) / max(0.05, b_fade * 0.5), 0.0, 1.0)
+                        env = np.cos(u * (np.pi * 0.5))
+                    else:
+                        u = np.clip((t_grid - fade_s) / max(0.05, b_fade), 0.0, 1.0)
+                        env = np.cos(u * (np.pi * 0.5))
+                    seg_audio *= env[:, None]
 
-        out[dst0 : dst0 + n] += seg_audio
+            out[dst0 : dst0 + n] += seg_audio
 
-    peak = float(np.max(np.abs(out))) if len(out) > 0 else 0.0
-    if peak > 0.95:
-        out = out * (0.95 / peak)
-    fi = min(int(sr * 0.25), out_frames // 4)
-    if fi > 0:
-        out[:fi] *= np.linspace(0, 1, fi, dtype="float32")[:, None]
-        out[-fi:] *= np.linspace(1, 0, fi, dtype="float32")[:, None]
-    _record_perf("audio_render", (time.monotonic() - t0) * 1000.0)
-    return out, sr
+        peak = float(np.max(np.abs(out))) if len(out) > 0 else 0.0
+        if peak > 0.95:
+            out = out * (0.95 / peak)
+        fi = min(int(sr * 0.25), out_frames // 4)
+        if fi > 0:
+            out[:fi] *= np.linspace(0, 1, fi, dtype="float32")[:, None]
+            out[-fi:] *= np.linspace(1, 0, fi, dtype="float32")[:, None]
+        _record_perf("audio_render", (time.monotonic() - t0) * 1000.0)
+        return out, sr
 
 
 def find_relpath(name):
@@ -1142,12 +1178,87 @@ WEB_ASSET_CACHE_MAX_FILES = 80
 WEB_ASSET_CACHE_MAX_BYTES = 120 * 1024 * 1024
 WEB_ASSET_CACHE_MAX_AGE = 30 * 86400
 
-# 并发控制：重音频解码/混音/编码使用按 key 的 single-flight 锁 + 有界并发槽，避免阻塞普通接口
+# 并发控制：重音频解码/混音/编码使用按 key 的 single-flight 锁 + 可重入有界并发槽，避免阻塞普通接口或嵌套死锁
 _KEY_LOCKS_GUARD = threading.Lock()
 _PLAY_KEY_LOCKS = {}
 _WEB_ASSET_KEY_LOCKS = {}
 _PREVIEW_ASSET_KEY_LOCKS = {}
 AUDIO_WORK_SEMAPHORE = threading.BoundedSemaphore(max(2, min(4, os.cpu_count() or 2)))
+_AUDIO_WORK_TLS = threading.local()
+
+# 300s 无损 WAV 导出极吃内存，只锁「渲染+写临时文件」阶段串行执行；流式发回客户端期间不占锁
+_EXPORT_RENDER_SEMAPHORE = threading.BoundedSemaphore(1)
+EXPORT_ACQUIRE_TIMEOUT = 3.0
+
+
+@contextlib.contextmanager
+def _audio_work_slot():
+    """可重入的音频重负载并发槽，防止嵌套调用（如 play_excerpt_file -> play_file -> render）死锁。"""
+    depth = getattr(_AUDIO_WORK_TLS, "depth", 0)
+    if depth > 0:
+        _AUDIO_WORK_TLS.depth = depth + 1
+        try:
+            yield
+        finally:
+            _AUDIO_WORK_TLS.depth = depth
+        return
+    AUDIO_WORK_SEMAPHORE.acquire()
+    _AUDIO_WORK_TLS.depth = 1
+    try:
+        yield
+    finally:
+        _AUDIO_WORK_TLS.depth = 0
+        AUDIO_WORK_SEMAPHORE.release()
+
+
+def _render_wav_to_tempfile(items, seconds):
+    """串行渲染 WAV 到临时文件并立即释放内存数组；繁忙超时返回 None。"""
+    acquired = _EXPORT_RENDER_SEMAPHORE.acquire(timeout=EXPORT_ACQUIRE_TIMEOUT)
+    if not acquired:
+        return None
+    tmp_path = None
+    try:
+        os.makedirs(OUT_DIR, exist_ok=True)
+        mix, sr = render(items, seconds)
+        fd, tmp_path = tempfile.mkstemp(dir=OUT_DIR, prefix=".export_", suffix=".wav")
+        with os.fdopen(fd, "wb") as wav_fp:
+            executor.write_wav(wav_fp, mix, sr)
+        del mix
+        return tmp_path
+    except Exception:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+        raise
+    finally:
+        _EXPORT_RENDER_SEMAPHORE.release()
+
+
+def _stream_temp_wav_and_delete(handler, tmp_path, filename, cert_id):
+    """分块流式发送临时 WAV 文件，并在结束后删除临时文件。"""
+    try:
+        total = os.path.getsize(tmp_path)
+        handler.send_response(200)
+        handler.send_header("Content-Type", "audio/wav")
+        handler.send_cors_headers()
+        handler.send_header("Access-Control-Expose-Headers", "X-Yexi-Cert-Id")
+        handler.send_header("X-Yexi-Cert-Id", cert_id)
+        handler.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+        handler.send_header("Content-Length", str(total))
+        handler.end_headers()
+        with open(tmp_path, "rb") as src:
+            try:
+                shutil.copyfileobj(src, handler.wfile, 256 * 1024)
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                pass
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
 
 
 def _get_key_lock(lock_map, key):
@@ -1262,7 +1373,7 @@ def _get_web_asset_path(rel, orig_path):
         os.makedirs(WEB_ASSET_DIR, exist_ok=True)
         tmp = os.path.join(WEB_ASSET_DIR, f".{os.path.basename(cached)}.{secrets.token_hex(4)}.tmp")
         try:
-            with AUDIO_WORK_SEMAPHORE:
+            with _audio_work_slot():
                 import numpy as np
 
                 # 只解码前 60 秒，避免冷缓存时把 10 分钟完整母带读进内存
@@ -1323,7 +1434,7 @@ def _get_preview_asset_path(rel, orig_path, max_seconds=PREVIEW_ASSET_SECONDS):
             f".p15_{os.path.basename(cached_mp3)}.{secrets.token_hex(4)}.tmp",
         )
         try:
-            with AUDIO_WORK_SEMAPHORE:
+            with _audio_work_slot():
                 import numpy as np
 
                 data, sr = executor.read_audio(orig_path, max_seconds=max_seconds)
@@ -1412,7 +1523,7 @@ def play_file(items, seconds=PLAY_SECONDS, prefix="pub_"):
         cached = _find_cached_play(stem)
         if cached:
             return cached
-        with AUDIO_WORK_SEMAPHORE:
+        with _audio_work_slot():
             mix, sr = render(items, seconds)
             tmp_path = os.path.join(PLAY_DIR, f".{stem}.{secrets.token_hex(4)}.tmp")
             try:
@@ -1462,7 +1573,7 @@ def play_segments_file(segments, start_sec=0.0, seconds=PLAY_SECONDS, prefix="pu
         cached = _find_cached_play(stem)
         if cached:
             return cached
-        with AUDIO_WORK_SEMAPHORE:
+        with _audio_work_slot():
             mix, sr = render_timeline_excerpt(segments, start_sec=start_sec, seconds=seconds)
             tmp_path = os.path.join(PLAY_DIR, f".{stem}.{secrets.token_hex(4)}.tmp")
             try:
@@ -1518,7 +1629,7 @@ def play_excerpt_file(items, seconds=20, start_sec=0.0, prefix="pub_"):
         cached = _find_cached_play(stem)
         if cached:
             return cached
-        with AUDIO_WORK_SEMAPHORE:
+        with _audio_work_slot():
             mix, sr = extract_excerpt_from_base(items, seconds=seconds, start_sec=start_sec, prefix=prefix)
             tmp_path = os.path.join(PLAY_DIR, f".{stem}.{secrets.token_hex(4)}.tmp")
             try:
@@ -1949,7 +2060,7 @@ def _nowpay_quota(buyer_id):
     }
 
 
-def _nowpay_consult_any(buyer_id, product_keys):
+def _nowpay_consult_any(buyer_id, product_keys, details=None):
     """按产品列表查询即刻收权益（purchase_consult），按 out_product_id 去重减少远程调用。"""
     if not nowpay.ENABLED or not buyer_id:
         return False
@@ -1968,6 +2079,8 @@ def _nowpay_consult_any(buyer_id, product_keys):
         try:
             r = nowpay.purchase_consult(buyer_id, pk)
             if str((r or {}).get("decision", "")).upper() == "ALLOW":
+                if details is not None:
+                    details["plan"] = pk
                 return True
         except Exception as e:
             print("[nowpay] 查权益失败(" + pk + ")：" + str(e)[:120], flush=True)
@@ -2041,6 +2154,7 @@ def _get_quota_status(handler, user=None):
     gen_q = ent.get("gen_quota") or {}
     local_paid = int(gen_q.get("quota") or 0) if gen_q.get("active") else 0
 
+    membership = {}
     np_raw = 0
     np_avail = 0
     np_window_active = False
@@ -2057,7 +2171,7 @@ def _get_quota_status(handler, user=None):
             np_expire_at = pay_window.expire_at_of(buyer) if np_window_active else 0
             with _NOWPAY_LOCK:
                 np_avail = max(0, np_raw - _NOWPAY_INFLIGHT.get(buyer, 0))
-        if not unlimited and _nowpay_consult_any(buyer, NOWPAY_FULL_PRODUCTS):
+        if not unlimited and _nowpay_consult_any(buyer, NOWPAY_FULL_PRODUCTS, membership):
             unlimited = True
 
     paid_left = local_paid + np_avail
@@ -2096,6 +2210,7 @@ def _get_quota_status(handler, user=None):
         "unlimited": unlimited,
         "unlocked": unlocked,
         "catalog_expire_at": catalog_expire_at,
+        "catalog_lifetime": membership.get("plan") == "sleep_lifetime",
         "mode": mode,
         # 兼容字段
         "used": free_used,
@@ -2370,6 +2485,7 @@ _AUDIO_CACHE = {}
 # ===== 后台生成任务（页面跳转后生成继续跑，回来按 taskId 取结果）=====
 # 服务器只有 1.6GB 内存，单次生成峰值约 500MB，同时最多跑 2 个才安全。
 TASK_MAX_CONCURRENT = 2
+TASK_MAX_PENDING = 10  # 运行中 + 排队中上限，防止突发请求无限堆积线程
 TASK_TTL = 3600  # 任务结果保留 1 小时
 _task_lock = threading.Lock()
 _tasks = {}                  # taskId -> {state, result, error, ts, owner}
@@ -2377,13 +2493,18 @@ _task_slots = threading.BoundedSemaphore(TASK_MAX_CONCURRENT)
 
 
 def _new_task(owner):
-    tid = secrets.token_hex(12)
     with _task_lock:
         # 顺手清理过期任务，防止字典无限涨
         now = time.time()
         for k in list(_tasks.keys()):
             if now - _tasks[k].get("ts", 0) > TASK_TTL:
                 _tasks.pop(k, None)
+        active = sum(
+            1 for t in _tasks.values() if t.get("state") in ("queued", "running")
+        )
+        if active >= TASK_MAX_PENDING:
+            return None
+        tid = secrets.token_hex(12)
         _tasks[tid] = {"state": "queued", "result": None, "error": "", "ts": now, "owner": owner}
     return tid
 
@@ -2471,9 +2592,9 @@ def _set_session(handler, user=None, **kwargs):
                 _SESSIONS.pop(k, None)
 
 
-TEMP_AUDIO_TTL = 1800
-TEMP_AUDIO_MAX_BYTES = 120 * 1024 * 1024
-TEMP_AUDIO_MAX_ITEMS = 40
+TEMP_AUDIO_TTL = 1200
+TEMP_AUDIO_MAX_BYTES = 60 * 1024 * 1024
+TEMP_AUDIO_MAX_ITEMS = 20
 
 
 def _prune_temp_audio_locked(now=None):
@@ -2799,6 +2920,9 @@ def run_agent_chat(handler, data, emit):
 
 
 class Handler(BaseHTTPRequestHandler):
+    # 单连接读写超时：防止弱网半开连接或扫描器永久占用工作线程
+    timeout = 30
+
     def send_response(self, code, message=None):
         """覆盖基类：所有响应统一带安全头，一处改完全局生效。
         注意：send_response 之后、end_headers 之前是加头的正确时机。"""
@@ -2867,13 +2991,11 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def check_rate_limit(self, path):
-        """全局限流：只管 /api/，静态页面和音频文件不限速。
-        支付宝 notify 回调要放行——它的服务器 IP 不固定，限流会误伤真实付款。"""
+        """全局限流：只管 /api/（含音频流 STREAM_PATHS），静态页面不限速。
+        支付宝 notify 回调与健康检查放行——notify IP 不固定，限流会误伤真实付款。"""
         if not path.startswith("/api/"):
             return True
         if path in ("/api/pay/notify", "/api/health"):
-            return True
-        if path in ("/api/asset", "/api/play_audio", "/api/audio", "/api/preview_audio"):
             return True
         ok, cat, left = rate_limit.check(path, self)
         if not ok:
@@ -3044,32 +3166,35 @@ class Handler(BaseHTTPRequestHandler):
                 }
             )
         elif path == "/api/nowpay/return":
-            # 即刻收购买页跳回：这里只做展示，真实权益由前端查 quota 确认
+            # 即刻收购买页跳回：这里只做展示，按当前账号和订单号回查支付状态与权益
             qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             self.send_response(302)
             self.send_header(
                 "Location",
-                "/pay_return.html?nowpay=1"
+                "/pay_return.html?nowpay=1&order=" + urllib.parse.quote(qs.get("order", [""])[0])
                 + ("&product=" + urllib.parse.quote(qs.get("product", [""])[0])),
             )
             self.end_headers()
-        elif path == "/api/nowpay/trade-no":
-            # 查最近一笔购买的支付宝交易号——比赛提交表单要填这个
+        elif path in ("/api/nowpay/order", "/api/nowpay/trade-no"):
             user = current_user(self)
             if not user:
                 self.send_json({"need_login": True}, 401)
                 return
-            try:
-                r = nowpay.purchase_query()
-            except Exception as e:
-                self.send_json({"error": str(e)}, 500)
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            rec = nowpay.buyer_order(user["id"], qs.get("order", [""])[0])
+            if not rec:
+                self.send_json({"error": "订单不存在"}, 404)
                 return
-            self.send_json({
-                "purchase_status": r.get("purchase_status", ""),
-                "trade_no": r.get("trade_no", ""),
-                "code": r.get("code", ""),
-                "msg": r.get("msg", ""),
-            })
+            try:
+                if path.endswith("/trade-no"):
+                    result = nowpay.purchase_query(rec)
+                    data = {k: result.get(k, "") for k in ("purchase_status", "trade_no", "code", "msg")}
+                else:
+                    data = nowpay.order_status(rec)
+            except Exception:
+                self.send_json({"error": "暂时无法查单"}, 503, _alert=False)
+                return
+            self.send_json(data, extra_headers=[("Cache-Control", "private, no-store")])
         elif path == "/api/quota":
             # 统一查询当前生成额度（免费 + 付费）与全库解锁状态，游客与登录用户都能查
             status = _get_quota_status(self)
@@ -3088,6 +3213,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json({"need_login": True, "entitlements": {}, "quota": _get_quota_status(self)}, 401)
                 return
             ent = auth_db.list_entitlements(user["id"])
+            commercial_available = True
             if nowpay.ENABLED and nowpay.products_config():
                 buyer = str(user["id"])
                 if not (ent.get("commercial") or {}).get("active") and _nowpay_consult_any(
@@ -3095,6 +3221,7 @@ class Handler(BaseHTTPRequestHandler):
                 ):
                     ent["commercial"] = {"quota": 1, "expire_at": 0, "active": True}
                 comm_np = _nowpay_commercial_quota(buyer)
+                commercial_available = comm_np["available"]
                 if comm_np["remaining"] > 0:
                     local_cq = ent.get("commercial_quota") or {}
                     local_cq_val = int(local_cq.get("quota") or 0) if local_cq.get("active") else 0
@@ -3117,7 +3244,7 @@ class Handler(BaseHTTPRequestHandler):
                     "expire_at": 0,
                     "active": True,
                 }
-            self.send_json({"entitlements": ent, "quota": q_status})
+            self.send_json({"entitlements": ent, "quota": q_status, "commercial_available": commercial_available}, extra_headers=[("Cache-Control", "private, no-store")])
         elif path == "/api/pay/return":
             # 同步跳回只用来展示结果，真实状态一律以库里为准
             qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
@@ -3769,22 +3896,38 @@ class Handler(BaseHTTPRequestHandler):
                         400,
                     )
                     return
-                # 支付宝二维码图片服务器有防盗链，浏览器直接引用会显示"内容被屏蔽"。
-                # 服务端把它抓成本地文件再给前端，绕开这个限制。
+                # 支付宝二维码图片服务器有防盗链，且多人并发写同一 _pay_qr.png 会串码。
+                # 服务端直接拉取图片字节转内联 data URL；拉取失败或缺失时用 purchase_url 本地生成二维码。
                 qr_local = ""
-                qr_url = r.get("purchase_qr_code", "")
+                qr_url = str(r.get("purchase_qr_code") or "").strip()
+                purchase_url = str(r.get("purchase_url") or "").strip()
                 if qr_url:
                     try:
-                        from urllib.request import urlretrieve
-                        qr_path = os.path.join(SITE_DIR, "_pay_qr.png")
-                        urlretrieve(qr_url, qr_path)
-                        qr_local = "/_pay_qr.png?v=" + str(int(time.time()))
+                        import base64
+                        with urllib.request.urlopen(qr_url, timeout=8) as qresp:
+                            raw_img = qresp.read(2 * 1024 * 1024 + 1)
+                        if raw_img and len(raw_img) <= 2 * 1024 * 1024:
+                            if raw_img[:8] == b"\x89PNG\r\n\x1a\n":
+                                qr_local = "data:image/png;base64," + base64.b64encode(raw_img).decode("ascii")
+                            elif raw_img[:2] == b"\xff\xd8":
+                                qr_local = "data:image/jpeg;base64," + base64.b64encode(raw_img).decode("ascii")
+                            else:
+                                print("[nowpay] 二维码响应非图片格式，改用本地生成", flush=True)
                     except Exception as e:
-                        print("[nowpay] 二维码本地化失败：" + str(e), flush=True)
+                        print("[nowpay] 二维码拉取转码失败：" + str(e), flush=True)
+                if not qr_local and purchase_url:
+                    try:
+                        import base64, io, qrcode
+                        buf = io.BytesIO()
+                        qrcode.make(purchase_url).save(buf, format="PNG")
+                        qr_local = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+                    except Exception:
+                        pass
                 self.send_json(
                     {
                         "ok": True,
-                        "pay_url": r.get("purchase_url", ""),
+                        "pay_url": purchase_url,
+                        "order_id": r["order_id"],
                         "qr_code": qr_local or qr_url,
                         "mode": "nowpay",
                         "product": product_id,
@@ -3798,7 +3941,15 @@ class Handler(BaseHTTPRequestHandler):
                 return
             data = read_body(self)
             product_id = str(data.get("product_id") or "").strip()
-            result = pay.create(user["id"], product_id, channel="web")
+            try:
+                result = pay.create(user["id"], product_id, channel="web")
+            except Exception as e:
+                print("[pay] 下单失败：" + str(e), flush=True)
+                self.send_json(
+                    {"error": str(e) if isinstance(e, RuntimeError) else "下单失败，稍后再试"},
+                    500,
+                )
+                return
             if not result:
                 self.send_json({"error": "没有这个商品"}, 400)
                 return
@@ -3863,6 +4014,7 @@ class Handler(BaseHTTPRequestHandler):
                 data.get("username", ""),
                 data.get("recovery_code", ""),
                 data.get("new_password", ""),
+                phone=data.get("phone", ""),
             )
             self.send_json(
                 {"ok": ok, "message": msg, "recovery_code": next_code},
@@ -3876,16 +4028,6 @@ class Handler(BaseHTTPRequestHandler):
                 return
             code = auth_db.rotate_recovery_code(user["id"])
             self.send_json({"ok": True, "recovery_code": code})
-
-        elif path == "/api/recovery_code/claim":
-            data = read_body(self)
-            ok, msg, code = auth_db.claim_recovery_code_by_phone(
-                data.get("username", ""), data.get("phone", "")
-            )
-            self.send_json(
-                {"ok": ok, "message": msg, "recovery_code": code},
-                200 if ok else 400,
-            )
 
         elif path == "/api/phone/bind":
             user = current_user(self)
@@ -4034,6 +4176,14 @@ class Handler(BaseHTTPRequestHandler):
             user = current_user(self)
             owner = "u:" + str(user["id"]) if user else "c:" + _client_id(self)
             tid = _new_task(owner)
+            if not tid:
+                self.send_json(
+                    {"ok": False, "error": "当前生成人数较多，请稍候几秒再试", "busy": True},
+                    503,
+                    _alert=False,
+                    extra_headers=[("Retry-After", "5")],
+                )
+                return
             capture = _CaptureHandler(self)
             th = threading.Thread(target=_run_task, args=(tid, data, capture), daemon=True)
             th.start()
@@ -4717,7 +4867,6 @@ class Handler(BaseHTTPRequestHandler):
             user = require_login(self, "导出商用音频与授权凭证")
             if not user:
                 return
-            import io
 
             # 先校验参数，避免非法配方白扣次数
             data = read_body(self)
@@ -4775,12 +4924,7 @@ class Handler(BaseHTTPRequestHandler):
                 )
                 return
 
-            try:
-                mix, sr = render(items, sec)
-                buf = io.BytesIO()
-                executor.write_wav(buf, mix, sr)
-                body = buf.getvalue()
-            except Exception:
+            def _release_comm_reservation():
                 if auth_source == "local_quota":
                     auth_db.refund_entitlement(user["id"], "commercial_quota", 1)
                 elif auth_source == "nowpay_quota":
@@ -4790,70 +4934,83 @@ class Handler(BaseHTTPRequestHandler):
                             _NOWPAY_COMM_INFLIGHT.pop(buyer, None)
                         else:
                             _NOWPAY_COMM_INFLIGHT[buyer] = cur - 1
+
+            try:
+                tmp_path = _render_wav_to_tempfile(items, sec)
+            except Exception:
+                _release_comm_reservation()
                 raise
 
-            if auth_source == "nowpay_quota":
-                verified = False
-                try:
-                    r = nowpay.quota_verify(
-                        buyer, np_pk, 1, "导出商用无损音频", out_request_no=np_req_no
-                    )
-                    verified = str((r or {}).get("code", "")) == "10000"
-                    if not verified:
-                        print(
-                            "[nowpay] 商用核销拒绝："
-                            + str((r or {}).get("sub_msg") or (r or {}).get("msg") or (r or {}).get("code")),
-                            flush=True,
-                        )
-                except Exception as e:
-                    print("[nowpay] 商用核销异常，尝试复查：" + str(e)[:120], flush=True)
+            if tmp_path is None:
+                _release_comm_reservation()
+                self.send_json(
+                    {"error": "当前导出排队人数较多，请几秒后再试", "busy": True},
+                    503,
+                    _alert=False,
+                    extra_headers=[("Retry-After", "5")],
+                )
+                return
+
+            keep_tmp_for_stream = False
+            try:
+                if auth_source == "nowpay_quota":
+                    verified = False
                     try:
-                        rr = nowpay.quota_refresh(buyer, np_pk, np_req_no)
-                        status_val = str(
-                            (rr or {}).get("consume_status")
-                            or (rr or {}).get("verify_status")
-                            or (rr or {}).get("status")
-                            or ""
-                        ).upper()
-                        verified = str((rr or {}).get("code", "")) == "10000" and any(
-                            tok in status_val for tok in ("SUCCESS", "VERIFIED", "CONSUMED", "DONE")
+                        r = nowpay.quota_verify(
+                            buyer, np_pk, 1, "导出商用无损音频", out_request_no=np_req_no
                         )
-                    except Exception as e2:
-                        print("[nowpay] 商用复查也失败：" + str(e2)[:120], flush=True)
-                finally:
-                    with _NOWPAY_LOCK:
-                        cur = _NOWPAY_COMM_INFLIGHT.get(buyer, 0)
-                        if cur <= 1:
-                            _NOWPAY_COMM_INFLIGHT.pop(buyer, None)
-                        else:
-                            _NOWPAY_COMM_INFLIGHT[buyer] = cur - 1
-                if not verified:
-                    self.send_json(
-                        {
-                            "error": "商用导出次数核销未通过，请稍后重试或重新购买",
-                            "need_pay": True,
-                            "product_id": "pro_once",
-                            "products": pay.public_products(),
-                        },
-                        402,
-                    )
-                    return
+                        verified = str((r or {}).get("code", "")) == "10000"
+                        if not verified:
+                            print(
+                                "[nowpay] 商用核销拒绝："
+                                + str((r or {}).get("sub_msg") or (r or {}).get("msg") or (r or {}).get("code")),
+                                flush=True,
+                            )
+                    except Exception as e:
+                        print("[nowpay] 商用核销异常，尝试复查：" + str(e)[:120], flush=True)
+                        try:
+                            rr = nowpay.quota_refresh(buyer, np_pk, np_req_no)
+                            status_val = str(
+                                (rr or {}).get("consume_status")
+                                or (rr or {}).get("verify_status")
+                                or (rr or {}).get("status")
+                                or ""
+                            ).upper()
+                            verified = str((rr or {}).get("code", "")) == "10000" and any(
+                                tok in status_val for tok in ("SUCCESS", "VERIFIED", "CONSUMED", "DONE")
+                            )
+                        except Exception as e2:
+                            print("[nowpay] 商用复查也失败：" + str(e2)[:120], flush=True)
+                    finally:
+                        with _NOWPAY_LOCK:
+                            cur = _NOWPAY_COMM_INFLIGHT.get(buyer, 0)
+                            if cur <= 1:
+                                _NOWPAY_COMM_INFLIGHT.pop(buyer, None)
+                            else:
+                                _NOWPAY_COMM_INFLIGHT[buyer] = cur - 1
+                    if not verified:
+                        self.send_json(
+                            {
+                                "error": "商用导出次数核销未通过，请稍后重试或重新购买",
+                                "need_pay": True,
+                                "product_id": "pro_once",
+                                "products": pay.public_products(),
+                            },
+                            402,
+                        )
+                        return
 
-            cert_id = (
-                "YX-CC0-" + time.strftime("%Y%m%d") + "-" + secrets.token_hex(3).upper()
-            )
-
-            self.send_response(200)
-            self.send_header("Content-Type", "audio/wav")
-            self.send_cors_headers()
-            self.send_header("Access-Control-Expose-Headers", "X-Yexi-Cert-Id")
-            self.send_header("X-Yexi-Cert-Id", cert_id)
-            self.send_header(
-                "Content-Disposition", 'attachment; filename="yexi_commercial.wav"'
-            )
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
+                cert_id = (
+                    "YX-CC0-" + time.strftime("%Y%m%d") + "-" + secrets.token_hex(3).upper()
+                )
+                keep_tmp_for_stream = True
+                _stream_temp_wav_and_delete(self, tmp_path, "yexi_commercial.wav", cert_id)
+            finally:
+                if not keep_tmp_for_stream and tmp_path and os.path.exists(tmp_path):
+                    try:
+                        os.remove(tmp_path)
+                    except OSError:
+                        pass
 
         elif path == "/api/download":
             # 整夜版导出：5 分钟可循环母带。解锁全库后才能带走。
@@ -4883,29 +5040,22 @@ class Handler(BaseHTTPRequestHandler):
             if not items:
                 self.send_json({"error": "配方里没有可用素材"}, 400)
                 return
-            mix, sr = render(items, 300)
-            import io
-
-            buf = io.BytesIO()
-            executor.write_wav(buf, mix, sr)
-            body = buf.getvalue()
+            tmp_path = _render_wav_to_tempfile(items, 300)
+            if tmp_path is None:
+                self.send_json(
+                    {"error": "当前导出排队人数较多，请几秒后再试", "busy": True},
+                    503,
+                    _alert=False,
+                    extra_headers=[("Retry-After", "5")],
+                )
+                return
             cert_id = (
                 "YX-LOOP-"
                 + time.strftime("%Y%m%d")
                 + "-"
                 + secrets.token_hex(3).upper()
             )
-            self.send_response(200)
-            self.send_header("Content-Type", "audio/wav")
-            self.send_cors_headers()
-            self.send_header("Access-Control-Expose-Headers", "X-Yexi-Cert-Id")
-            self.send_header("X-Yexi-Cert-Id", cert_id)
-            self.send_header(
-                "Content-Disposition", 'attachment; filename="yexi_loop.wav"'
-            )
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
+            _stream_temp_wav_and_delete(self, tmp_path, "yexi_loop.wav", cert_id)
 
         elif path == "/api/ear_profile":
             if not require_login(self, "保存听觉图鉴结果"):
@@ -5188,6 +5338,64 @@ def _start_cache_janitor():
     t.start()
 
 
+class YexiHTTPServer(ThreadingHTTPServer):
+    """有界并发线程的 HTTP 服务：防突发流量与慢连接无限创建线程拖垮小内存 ECS。"""
+
+    daemon_threads = True
+    allow_reuse_address = True
+    request_queue_size = 64
+    max_concurrent_requests = max(
+        8, int(os.environ.get("YEXI_MAX_CONCURRENT_REQUESTS", "64") or 64)
+    )
+
+    def __init__(self, server_address, RequestHandlerClass, max_concurrent_requests=None):
+        if max_concurrent_requests is not None:
+            self.max_concurrent_requests = max(1, int(max_concurrent_requests))
+        self._conn_sem = threading.BoundedSemaphore(self.max_concurrent_requests)
+        super().__init__(server_address, RequestHandlerClass)
+
+    def process_request(self, request, client_address):
+        if not self._conn_sem.acquire(blocking=False):
+            body = json.dumps(
+                {"ok": False, "error": "服务器当前比较繁忙，请稍后再试", "busy": True},
+                ensure_ascii=False,
+            ).encode("utf-8")
+            resp = (
+                b"HTTP/1.1 503 Service Unavailable\r\n"
+                b"Content-Type: application/json; charset=utf-8\r\n"
+                b"Retry-After: 3\r\n"
+                b"Connection: close\r\n"
+                + f"Content-Length: {len(body)}\r\n\r\n".encode("ascii")
+                + body
+            )
+            try:
+                request.settimeout(0.2)
+                request.sendall(resp)
+                try:
+                    request.shutdown(1)  # socket.SHUT_WR：让客户端完整读完 503，避免 Windows 立即发 RST
+                except OSError:
+                    pass
+                try:
+                    request.recv(4096)
+                except OSError:
+                    pass
+            except OSError:
+                pass
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self._conn_sem.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._conn_sem.release()
+
+
 if __name__ == "__main__":
     os.makedirs(OUT_DIR, exist_ok=True)
     os.makedirs(PLAY_DIR, exist_ok=True)
@@ -5201,5 +5409,5 @@ if __name__ == "__main__":
     lineage.cleanup()
     # 部署平台要求监听 0.0.0.0，本机开发这样也能访问
     print("夜息已启动：http://0.0.0.0:" + str(PORT), flush=True)
-    server = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
+    server = YexiHTTPServer(("0.0.0.0", PORT), Handler)
     server.serve_forever()
