@@ -84,18 +84,70 @@ class Checkout(unittest.TestCase):
                 self.assertEqual("commercial" in ent["entitlements"], self.plan == "pro")
 
     def test_export(self):
-        for seconds in (30, 180, 300):
-            self.body = dict(items=[{}], seconds=seconds)
-            self.balance = 1
-            with patch.object(app, "render", side_effect=ValueError):
-                with self.assertRaises(ValueError):
-                    app.Handler._handle_post(self.h, "/api/export_commercial")
-            self.assertEqual(self.balance, 1)
-            app.Handler._handle_post(self.h, "/api/export_commercial")
-            self.h.send_response.assert_called_with(200)
-            self.assertEqual(self.balance, 0)
-            app.Handler._handle_post(self.h, "/api/export_commercial")
-            self.assertEqual(self.h.send_json.call_args.args[1], 402)
+        for seconds in (60, 180, 300, 900, 1800):
+            with self.subTest(seconds=seconds):
+                self.body = dict(items=[{}], seconds=seconds)
+                self.balance = 1
+                with patch.object(app, "render", side_effect=ValueError):
+                    with self.assertRaises(ValueError):
+                        app.Handler._handle_post(self.h, "/api/export_commercial")
+                self.assertEqual(self.balance, 1)
+                app.Handler._handle_post(self.h, "/api/export_commercial")
+                self.h.send_response.assert_called_with(200)
+                self.assertEqual(self.balance, 0)
+                app.Handler._handle_post(self.h, "/api/export_commercial")
+                self.assertEqual(self.h.send_json.call_args.args[1], 402)
+
+    def test_export_invalid_duration_no_deduct(self):
+        for bad in (30, 0, 1801, "bad", True):
+            with self.subTest(bad=bad):
+                self.body = dict(items=[{}], seconds=bad)
+                self.balance = 2
+                app.Handler._handle_post(self.h, "/api/export_commercial")
+                self.assertEqual(self.h.send_json.call_args.args[1], 400)
+                self.assertEqual(self.balance, 2)
+
+    def test_seamless_base_and_streaming_wav_extension(self):
+        import os
+        import struct
+        import wave
+
+        for mins in range(1, 31):
+            target = mins * 60
+            base = app._pick_seamless_base_seconds(target)
+            self.assertGreater(base, 0)
+            self.assertLessEqual(base, 300)
+            self.assertEqual(target % base, 0, f"target={target} not divisible by base={base}")
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        wav_path = os.path.join(tmp.name, "base_2s.wav")
+        sr = 8000
+        channels = 2
+        frames_2s = sr * 2
+        with wave.open(wav_path, "wb") as wf:
+            wf.setnchannels(channels)
+            wf.setsampwidth(2)
+            wf.setframerate(sr)
+            pcm = b"".join(
+                struct.pack("<hh", i % 1000, -(i % 1000)) for i in range(frames_2s)
+            )
+            wf.writeframes(pcm)
+
+        sent = {}
+        buf = io.BytesIO()
+        handler = Mock(wfile=buf)
+        handler.send_header.side_effect = lambda k, v: sent.__setitem__(k, v)
+        app._stream_temp_wav_and_delete(handler, wav_path, "ext.wav", "YX-TEST", target_seconds=10)
+        handler.send_response.assert_called_with(200)
+        self.assertFalse(os.path.exists(wav_path))
+        payload = buf.getvalue()
+        self.assertEqual(len(payload), int(sent["Content-Length"]))
+        with wave.open(io.BytesIO(payload), "rb") as wf:
+            self.assertEqual(wf.getnchannels(), 2)
+            self.assertEqual(wf.getsampwidth(), 2)
+            self.assertEqual(wf.getframerate(), sr)
+            self.assertEqual(wf.getnframes(), sr * 10)
 
     def test_qr_html_fallback(self):
         import base64

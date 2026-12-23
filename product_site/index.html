@@ -1603,6 +1603,61 @@
     color: #fff7eb;
     font-weight: 600;
   }
+  #expDurPills .dur-pill {
+    flex: 1 1 88px;
+  }
+  .exp-dur-custom {
+    margin-top: 10px;
+    padding: 10px 12px;
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.045);
+  }
+  .exp-dur-custom-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12.5px;
+    color: rgba(236, 228, 248, 0.72);
+    margin-bottom: 8px;
+  }
+  .exp-dur-custom-head strong {
+    color: #fff7eb;
+    font-weight: 600;
+  }
+  .exp-dur-custom-head .exp-size {
+    color: #e9b783;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  #expDurRange {
+    width: 100%;
+    height: 4px;
+    appearance: none;
+    -webkit-appearance: none;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.14);
+    outline: none;
+    accent-color: #e9b783;
+    cursor: pointer;
+  }
+  #expDurRange::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: #e9b783;
+    border: 2px solid #20152e;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+  }
+  #expDurRange::-moz-range-thumb {
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: #e9b783;
+    border: 2px solid #20152e;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+  }
   .cc0-list {
     display: flex;
     flex-direction: column;
@@ -2388,11 +2443,21 @@
       <h3 id="expModalTitle">⬇ 商用导出与 CC0 溯源凭证</h3>
       <button type="button" class="y-modal-close" id="expCloseBtn" aria-label="关闭">×</button>
     </div>
-    <div class="y-field-label">选择导出音频时长（16-bit 立体声 WAV）</div>
+    <div class="y-field-label">选择导出音频时长（1~30 分钟 · 16-bit 立体声 WAV）</div>
     <div class="dur-pills" id="expDurPills">
-      <button type="button" class="dur-pill on" data-sec="30">30 秒（免费试听）</button>
-      <button type="button" class="dur-pill" data-sec="180">3 分钟（播客 · ¥9.9/次）</button>
-      <button type="button" class="dur-pill" data-sec="300">5 分钟（长视频 · 商用会员）</button>
+      <button type="button" class="dur-pill on" data-sec="60">1 分钟</button>
+      <button type="button" class="dur-pill" data-sec="180">3 分钟</button>
+      <button type="button" class="dur-pill" data-sec="300">5 分钟</button>
+      <button type="button" class="dur-pill" data-sec="600">10 分钟</button>
+      <button type="button" class="dur-pill" data-sec="900">15 分钟</button>
+      <button type="button" class="dur-pill" data-sec="1800">30 分钟</button>
+    </div>
+    <div class="exp-dur-custom">
+      <div class="exp-dur-custom-head">
+        <span>自由调节（1~30 分钟）：<strong id="expDurReadout">1 分钟</strong></span>
+        <span class="exp-size" id="expSizeHint">约 10 MB</span>
+      </div>
+      <input type="range" id="expDurRange" min="1" max="30" step="1" value="1" aria-label="商用导出时长（分钟）">
     </div>
     <div class="y-field-label">所含 CC0 授权素材核验</div>
     <div class="cc0-list" id="exportAssetList"></div>
@@ -2411,10 +2476,10 @@
 <div class="tabbar"></div>
 
 <script src="auth_ui.js?v=1c2e2cf9dd0a"></script>
-<script src="pay_ui.js?v=bf6406c0a589"></script>
+<script src="pay_ui.js?v=cf676d618f95"></script>
 <script src="yexi_shell.js?v=31ca97588133"></script>
 <script src="yexi_local_sounds.js?v=847c1dc484dc"></script>
-<script src="yexi_catalog.js?v=df11c1d4e074"></script>
+<script src="yexi_catalog.js?v=1cfe85aab2fe"></script>
 <script src="yexi_mixer.js?v=df5a72534d05"></script>
 <script>
 var API = YEXI_API;
@@ -2605,7 +2670,7 @@ var loadingMap = {};
 var pulsingMap = {};
 var remixMeta = null;
 var loggedUsername = "";
-var exportSeconds = 30;
+var exportSeconds = 60;
 var lastCertId = "";
 var lastCertRecipe = "";
 
@@ -3878,7 +3943,7 @@ function updateLockedPreviewBtns() {
 function toggleLockedPreview(s) {
   if (!s || !s.path) return;
   if (yLockedPreviewPath === s.path) {
-    stopLockedPreview("已停止试听「" + (s.name || "该素材") + "」· ¥0.99 解锁全库 41 段 30 天", true);
+    stopLockedPreview("已停止试听「" + (s.name || "该素材") + "」· ¥0.99 体验全库 48 段 3 天", true);
     return;
   }
   stopLockedPreview(null);
@@ -3912,7 +3977,7 @@ function toggleLockedPreview(s) {
   };
 
   audio.onended = function() {
-    finishPreview("刚试听完「" + (s.name || fname) + "」15 秒 · ¥0.99 解锁全库 41 段 30 天", true);
+    finishPreview("刚试听完「" + (s.name || fname) + "」15 秒 · ¥0.99 体验全库 48 段 3 天", true);
   };
 
   audio.onerror = function() {
@@ -3920,7 +3985,7 @@ function toggleLockedPreview(s) {
   };
 
   yLockedPreviewSafety = setTimeout(function() {
-    finishPreview("刚试听完「" + (s.name || fname) + "」15 秒 · ¥0.99 解锁全库 41 段 30 天", true);
+    finishPreview("刚试听完「" + (s.name || fname) + "」15 秒 · ¥0.99 体验全库 48 段 3 天", true);
   }, 16500);
 
   try {
@@ -4702,7 +4767,7 @@ function triggerBlobDownload(blob, filename) {
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
-  setTimeout(function() { URL.revokeObjectURL(url); }, 2500);
+  setTimeout(function() { URL.revokeObjectURL(url); }, (blob && blob.size > 20 * 1024 * 1024) ? 30000 : 2500);
 }
 
 function openExportModal() {
@@ -4796,14 +4861,37 @@ exportModal.onclick = function(e) {
 };
 
 var durButtons = document.querySelectorAll("#expDurPills .dur-pill");
+var expDurRangeEl = document.getElementById("expDurRange");
+var expDurReadoutEl = document.getElementById("expDurReadout");
+var expSizeHintEl = document.getElementById("expSizeHint");
+
+function estimateWavMB(sec) {
+  return Math.max(1, Math.round((sec * 44100 * 4) / (1024 * 1024)));
+}
+
+function setExportMinutes(mins) {
+  var m = clamp(parseInt(mins, 10) || 1, 1, 30);
+  exportSeconds = m * 60;
+  if (expDurRangeEl) expDurRangeEl.value = String(m);
+  if (expDurReadoutEl) expDurReadoutEl.textContent = m + " 分钟";
+  if (expSizeHintEl) expSizeHintEl.textContent = "约 " + estimateWavMB(exportSeconds) + " MB";
+  for (var k = 0; k < durButtons.length; k++) {
+    durButtons[k].classList.toggle("on", parseInt(durButtons[k].getAttribute("data-sec"), 10) === exportSeconds);
+  }
+}
+
 for (var dbi = 0; dbi < durButtons.length; dbi++) {
   durButtons[dbi].onclick = function() {
-    exportSeconds = parseInt(this.getAttribute("data-sec"), 10) || 30;
-    for (var k = 0; k < durButtons.length; k++) {
-      durButtons[k].classList.toggle("on", durButtons[k] === this);
-    }
+    var secVal = parseInt(this.getAttribute("data-sec"), 10) || 60;
+    setExportMinutes(Math.round(secVal / 60));
   };
 }
+if (expDurRangeEl) {
+  expDurRangeEl.oninput = function() {
+    setExportMinutes(this.value);
+  };
+}
+setExportMinutes(1);
 
 document.getElementById("doExportWavBtn").onclick = function() {
   if (yNeedLogin("导出商用音频与授权凭证", "index.html")) return;
@@ -4817,11 +4905,14 @@ document.getElementById("doExportWavBtn").onclick = function() {
   var rawTitle = titleInputEl.value.trim() || buildAutoTitle();
   var safeTitle = rawTitle.replace(/[\\/:*?"<>|]/g, "_") || "夜息声景";
   var sec = exportSeconds;
+  var durLabel = (sec >= 60 && sec % 60 === 0) ? (Math.round(sec / 60) + " 分钟") : (sec + " 秒");
+  var estMB = estimateWavMB(sec);
+  var dlSuffix = (sec >= 60 && sec % 60 === 0) ? (Math.round(sec / 60) + "min") : (sec + "s");
 
   btn.disabled = true;
   var recipe = JSON.stringify([rawTitle, sec, payloadTracks]);
   var certId = "";
-  setExpStatus('<span class="spin"></span>正在服务端拼接 ' + sec + ' 秒 16-bit 立体声 WAV…', false);
+  setExpStatus('<span class="spin"></span>正在服务端拼接 ' + durLabel + '（约 ' + estMB + ' MB）16-bit 立体声无损 WAV…', false);
   fetch(API + "/api/export_commercial", {
     method: "POST",
     headers: yHeaders(true),
@@ -4834,17 +4925,51 @@ document.getElementById("doExportWavBtn").onclick = function() {
         throw new Error("need_pay");
       });
     }
-    if (!res.ok) throw new Error("server " + res.status);
+    if (!res.ok) {
+      return res.json().catch(function() { return {}; }).then(function(d) {
+        throw new Error((d && d.error) ? d.error : ("server " + res.status));
+      });
+    }
     var cid = res.headers.get("X-Yexi-Cert-Id");
     certId = cid || "";
+    var totalBytes = parseInt(res.headers.get("Content-Length") || "0", 10) || 0;
+    if (res.body && typeof res.body.getReader === "function") {
+      var reader = res.body.getReader();
+      var chunks = [];
+      var received = 0;
+      var lastPaint = 0;
+      function readLoop() {
+        return reader.read().then(function(step) {
+          if (step.done) {
+            return new Blob(chunks, { type: "audio/wav" });
+          }
+          chunks.push(step.value);
+          received += step.value.byteLength;
+          var now = Date.now();
+          if (now - lastPaint > 120) {
+            lastPaint = now;
+            var gotMB = (received / (1024 * 1024)).toFixed(1);
+            if (totalBytes > 0) {
+              var totalMB = (totalBytes / (1024 * 1024)).toFixed(1);
+              var pct = Math.min(99, Math.round((received * 100) / totalBytes));
+              setExpStatus('<span class="spin"></span>正在下载 ' + durLabel + '无损 WAV… ' + pct + '%（' + gotMB + ' / ' + totalMB + ' MB）', false);
+            } else {
+              setExpStatus('<span class="spin"></span>正在下载 ' + durLabel + '无损 WAV… 已接收 ' + gotMB + ' MB', false);
+            }
+          }
+          return readLoop();
+        });
+      }
+      return readLoop();
+    }
     return res.blob();
   })
   .then(function(blob) {
     btn.disabled = false;
     lastCertId = certId;
     lastCertRecipe = recipe;
-    triggerBlobDownload(blob, safeTitle + "_" + sec + "s.wav");
-    setExpStatus("已导出「" + safeTitle + "_" + sec + "s.wav」" +
+    triggerBlobDownload(blob, safeTitle + "_" + dlSuffix + ".wav");
+    setExpStatus("已导出「" + safeTitle + "_" + dlSuffix + ".wav」" +
       (lastCertId ? (" · 凭证号 " + lastCertId) : ""), false);
   })
   .catch(function(err) {

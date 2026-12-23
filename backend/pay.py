@@ -67,11 +67,11 @@ PRODUCTS = {
     "trial3": {
         "id": "trial3",
         "name": "夜息 · 三次体验",
-        "short": "额外 +3 次 AI 生成（追问不扣，出声才算）+ 全库 30 天",
+        "short": "额外 +3 次 AI 生成（追问不扣，出声才算）+ 全库 3 天体验",
         "price_cents": 99,
         "kind": "gen_quota",
         "quota": 3,
-        "days": 30,
+        "days": 3,
         "note": "先过三个晚上试试",
     },
     "day3": {
@@ -157,12 +157,12 @@ PRODUCTS = {
     "pro_once": {
         "id": "pro_once",
         "name": "夜息 · 商用单次导出",
-        "short": "1 次 30 秒~5 分钟无损 WAV + CC0 溯源凭证",
+        "short": "1 次 1~30 分钟无损 WAV + CC0 溯源凭证",
         "price_cents": 990,
         "kind": "commercial_quota",
         "quota": 1,
         "days": 0,
-        "note": "按需导出 1 段 30 秒~5 分钟无损 WAV + 凭证",
+        "note": "按需导出 1 段 1~30 分钟无损 WAV + 凭证",
     },
     "pro_pack10": {
         "id": "pro_pack10",

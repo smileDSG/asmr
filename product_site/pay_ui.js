@@ -139,11 +139,17 @@ function yexiPayWall(productId) {
       sub.textContent = "商品还没配好，稍后再试。";
       return;
     }
-    sub.textContent = "免费每天 2 次；购买体验包额外叠加 3 次。每次生成附带 3 次免费 AI 修改，用完后每扣 1 次可继续改 2 次（追问不扣，DIY 手动调不限次），并解锁 30 天全库 48 段素材（收藏作品到期后仍永久可听）。";
+    sub.textContent = "免费每天 2 次；购买体验包额外叠加 3 次。每次生成附带 3 次免费 AI 修改，用完后每扣 1 次可继续改 2 次（追问不扣，DIY 手动调不限次），并解锁 3 天全库 48 段素材（收藏作品到期后仍永久可听）。";
     var html = "";
     for (var i = 0; i < products.length; i++) {
       var p = products[i];
       html += yPayCardHtml(p, p.id === productId || products.length === 1);
+    }
+    if (productId === "trial3") {
+      html += '<div style="text-align:center;margin-top:8px;font-size:12px">'
+        + '<a href="pricing.html" style="color:#e9b783;text-decoration:none;border-bottom:1px solid rgba(233,183,131,.4);padding-bottom:1px">'
+        + '想长期畅听？查看周卡 ¥3.9 / 月卡 ¥9.9 / 年卡 ¥39 →'
+        + '</a></div>';
     }
     list.innerHTML = html;
     if (d.mode === "mock") {

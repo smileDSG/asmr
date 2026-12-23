@@ -1969,7 +1969,7 @@ function yBuildCommercialCertHtml(opts) {
     "<div><b>凭证编号：</b>" + _yHtmlEsc(certId) + "</div>" +
     "<div><b>作品名称：</b>" + _yHtmlEsc(title) + "</div>" +
     "<div><b>导出账号/作者：</b>" + _yHtmlEsc(author) + "</div>" +
-    "<div><b>音频规格：</b>" + _yHtmlEsc(seconds + " 秒 · 44.1kHz 16-bit 立体声 WAV") + "</div>" +
+    "<div><b>音频规格：</b>" + _yHtmlEsc(((seconds >= 60 && seconds % 60 === 0) ? ((seconds / 60) + " 分钟（" + seconds + " 秒）") : (seconds + " 秒")) + " · 44.1kHz 16-bit 立体声 WAV") + "</div>" +
     "<div><b>生成时间：</b>" + _yHtmlEsc(createdAt) + "</div>" +
     "<div><b>处理方式：</b>零音质篡改（仅声量/声像/自然拼接）</div>" +
     "</div>\n" +

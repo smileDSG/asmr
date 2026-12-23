@@ -215,20 +215,55 @@ def test_http_preview_and_pricing_edges():
 
 
 def test_unit_short_audio_fail_closed_and_catalog_pricing():
-    print("[2/3] Testing short 2s mono/stereo clips, fail-closed error handling & pay.PRODUCTS alignment...")
+    print("[2/3] Testing short 2s mono/stereo clips, fail-closed error handling, 3d trial3 window & pay.PRODUCTS alignment...")
+    from datetime import datetime, timedelta, timezone
     import pay
+    import pay_window
     import server
     import soundfile as sf
 
-    # Check aligned catalog pricing (trial3 untouched, day3=7d, month=990, commercial=3990)
+    # Check aligned catalog pricing (trial3 weakened to 3d full library, day3=7d, month=990, commercial=3990)
     assert pay.PRODUCTS["trial3"]["price_cents"] == 99
     assert pay.PRODUCTS["trial3"]["quota"] == 3
-    assert pay.PRODUCTS["trial3"]["days"] == 30
+    assert pay.PRODUCTS["trial3"]["days"] == 3
+    assert "3 天" in pay.PRODUCTS["trial3"]["short"]
+    assert pay_window.DAYS == 3
     assert pay.PRODUCTS["day3"]["price_cents"] == 290 and pay.PRODUCTS["day3"]["days"] == 7
     assert "七日" in pay.PRODUCTS["day3"]["name"] and "7 天" in pay.PRODUCTS["day3"]["short"]
     assert pay.PRODUCTS["month"]["price_cents"] == 990 and pay.PRODUCTS["month"]["days"] == 30
     assert pay.PRODUCTS["commercial"]["price_cents"] == 3990
     assert "溯源" in pay.PRODUCTS["commercial"]["short"]
+
+    # Exact 3-day pay_window boundary test (0d active, 2d active, 3d expired, re-check does not reset)
+    orig_pw_dir, orig_pw_store = pay_window.DATA_DIR, pay_window.STORE
+    pw_tmp = tempfile.mkdtemp(prefix="yexi_pw3_")
+    try:
+        pay_window.DATA_DIR = pw_tmp
+        pay_window.STORE = os.path.join(pw_tmp, "nowpay_first_paid.json")
+        tz_cn = timezone(timedelta(hours=8))
+        now_cn = datetime.now(tz_cn)
+        d0 = now_cn.strftime("%Y-%m-%d")
+        d2 = (now_cn - timedelta(days=2)).strftime("%Y-%m-%d")
+        d3 = (now_cn - timedelta(days=3)).strftime("%Y-%m-%d")
+
+        assert pay_window.is_active("u_new") is False
+        assert pay_window.mark_and_check("u_d0") is True
+        assert pay_window.is_active("u_d0") is True
+
+        with open(pay_window.STORE, "w", encoding="utf-8") as f:
+            json.dump({"u_d0": d0, "u_d2": d2, "u_d3": d3}, f)
+
+        assert pay_window.is_active("u_d0") is True
+        assert pay_window.is_active("u_d2") is True
+        assert pay_window.is_active("u_d3") is False
+        # Calling mark_and_check again on expired buyer MUST NOT reset earliest paid date
+        assert pay_window.mark_and_check("u_d3") is False
+        with open(pay_window.STORE, "r", encoding="utf-8") as f:
+            saved = json.load(f)
+        assert saved["u_d3"] == d3, f"expected earliest date {d3} preserved, got {saved}"
+    finally:
+        pay_window.DATA_DIR, pay_window.STORE = orig_pw_dir, orig_pw_store
+        shutil.rmtree(pw_tmp, ignore_errors=True)
 
     tmpdir = tempfile.mkdtemp(prefix="yexi_edge_unit_")
     orig_web_dir = server.WEB_ASSET_DIR
@@ -295,9 +330,10 @@ function extractInlineScripts(html) {
 // 1. Parse-check JS files & inline scripts (ES5 compatibility / no syntax error)
 const payUi = fs.readFileSync(path.join(site, 'pay_ui.js'), 'utf8');
 new Function(payUi);
-for (const needle of ['yPayEsc(', 'productId = productId || "trial3"', 'd.products.length === 1']) {
+for (const needle of ['yPayEsc(', 'productId = productId || "trial3"', 'products.length === 1', '3 天全库', 'pricing.html']) {
   if (!payUi.includes(needle)) throw new Error('pay_ui.js missing: ' + needle);
 }
+if (payUi.includes('30 天全库')) throw new Error('pay_ui.js still contains stale 30 天全库 copy');
 
 // Quick runtime check of yPayEsc
 const escFn = new Function(payUi.match(/function yPayEsc\([\s\S]*?\n\}/)[0] + '; return yPayEsc;')();
@@ -317,9 +353,11 @@ for (const needle of [
   'myToken !== yLockedPreviewToken',
   '&preview=1',
   'window.addEventListener("pagehide"',
+  '¥0.99 体验全库 48 段 3 天',
 ]) {
   if (!indexHtml.includes(needle)) throw new Error('index.html missing: ' + needle);
 }
+if (indexHtml.includes('解锁全库 41 段 30 天')) throw new Error('index.html still contains stale 30 天 copy');
 
 const meHtml = fs.readFileSync(path.join(site, 'me.html'), 'utf8');
 for (const s of extractInlineScripts(meHtml)) new Function(s);
