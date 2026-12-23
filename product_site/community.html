@@ -1204,7 +1204,7 @@
 
 <script src="auth_ui.js?v=1c2e2cf9dd0a"></script>
 <script src="yexi_shell.js?v=31ca97588133"></script>
-<script src="yexi_catalog.js?v=df11c1d4e074"></script>
+<script src="yexi_catalog.js?v=1cfe85aab2fe"></script>
 <script>
 var API = YEXI_API;
 initAuthBar("community.html");
@@ -2280,11 +2280,15 @@ function openDetail(r) {
   html += '<div class="d-sec" id="eval_' + r.id + '">' + renderEvalHtml(r.id) + "</div>";
 
   // 动作：先在弹窗里听一遍，再决定借不借、要不要改
+  var canAiRemix = !r.items_locked && (r.isOfficial || policy !== "listen_only" || r.is_mine);
   html += '<div class="d-actions">';
   if (r.items_locked && policy === "star_to_fork") {
     html += '<button type="button" class="y-btn-primary" id="u_' + r.id + '">借我一晚 · 解锁配比</button>';
   } else {
     html += '<button type="button" class="y-btn-primary" id="u_' + r.id + '">↻ Remix 微调</button>';
+    if (canAiRemix) {
+      html += '<button type="button" class="y-btn-ghost" id="uai_' + r.id + '">✦ 交给 AI 改</button>';
+    }
   }
   html += '<button type="button" class="y-btn-ghost" id="dp_' + r.id + '">' + ICON_PLAY + '<span>试听这段</span></button>';
   if (segCnt >= 2 && Array.isArray(r.segments) && r.segments.length >= 2) {
@@ -2335,6 +2339,10 @@ function openDetail(r) {
     }
     useIt(r);
   };
+  var uaiBtn = document.getElementById("uai_" + r.id);
+  if (uaiBtn) {
+    uaiBtn.onclick = function() { sendToAiRemix(r); };
+  }
   document.getElementById("dp_" + r.id).onclick = function() { preview(r); };
   var dptBtn = document.getElementById("dp_trans_" + r.id);
   if (dptBtn) {
@@ -2526,6 +2534,7 @@ function openForksModal(r) {
             '<div class="fork-item-acts">' +
               '<button type="button" class="y-btn-ghost" id="fk_play_' + fk.id + '">' + ICON_PLAY + '<span>试听</span></button>' +
               (canRmx ? '<button type="button" class="y-btn-primary" id="fk_rmx_' + fk.id + '">↻ Remix 微调</button>' : '') +
+              (canRmx ? '<button type="button" class="y-btn-ghost" id="fk_ai_' + fk.id + '">✦ 交给 AI 改</button>' : '') +
             '</div>' +
           '</div>';
       }
@@ -2538,12 +2547,79 @@ function openForksModal(r) {
           if (pBtn) pBtn.onclick = function() { preview(fk); };
           var rBtn = document.getElementById("fk_rmx_" + fk.id);
           if (rBtn) rBtn.onclick = function() { useIt(fk); };
+          var aiBtn = document.getElementById("fk_ai_" + fk.id);
+          if (aiBtn) aiBtn.onclick = function() { sendToAiRemix(fk); };
         })(forks[k]);
       }
     })
     .catch(function() {
       body.textContent = "加载衍生变体失败";
     });
+}
+
+function _hasLocalTrack(items) {
+  var arr = Array.isArray(items) ? items : [];
+  for (var i = 0; i < arr.length; i++) {
+    var p = String((arr[i] && arr[i].path) || "");
+    if (p.indexOf("local_") === 0) return true;
+  }
+  return false;
+}
+
+function sendToAiRemix(r) {
+  var msg = document.getElementById("dm_" + r.id);
+  var policy = r.isOfficial ? "open" : (r.remix_policy || "star_to_fork");
+  if (r.items_locked || !r.items || r.items.length === 0) {
+    if (msg) msg.textContent = policy === "star_to_fork"
+      ? "先「借我一晚」解锁配比，才能交给 AI 改编"
+      : "作者设为仅限聆听，暂不能交给 AI 改编";
+    return;
+  }
+  if (!r.isOfficial && !r.is_mine && policy === "listen_only") {
+    if (msg) msg.textContent = "作者设为仅限聆听，暂不能交给 AI 改编";
+    return;
+  }
+  if (Array.isArray(r.segments) && r.segments.length > 0 || (r.segment_count && r.segment_count > 0)) {
+    if (msg) msg.textContent = "多段落时间线拼接暂请在工坊时间线调整";
+    return;
+  }
+  if (_hasLocalTrack(r.items)) {
+    if (msg) msg.textContent = "包含本机私密声音，仅限本机收听，暂不支持发给 AI";
+    return;
+  }
+  var cleanTracks = [];
+  for (var i = 0; i < r.items.length; i++) {
+    var it = r.items[i];
+    if (!it || !it.path) continue;
+    cleanTracks.push({
+      path: String(it.path),
+      weight: parseFloat(it.weight) || 0.5,
+      pan: typeof it.pan === "number" ? it.pan : 0,
+      mode: it.mode === "intermittent" ? "intermittent" : "loop",
+      density: typeof it.density === "number" ? it.density : 0.4
+    });
+  }
+  var srcType = r.isOfficial ? "builtin" : (r.is_mine ? "my_post" : "community_post");
+  var remixOf = r.is_mine ? (r.remix_of || null) : {
+    id: r.id || "",
+    title: r.title || "夜息声景",
+    author: r.author || "夜息"
+  };
+  try {
+    sessionStorage.setItem("yexi_agent_seed", JSON.stringify({
+      source_type: srcType,
+      source_id: String(r.id || ""),
+      title: String(r.title || "夜息声景"),
+      author: String(r.author || "夜息"),
+      story: String(r.story || r.desc || ""),
+      tracks: cleanTracks,
+      remix_of: remixOf
+    }));
+  } catch (e) {
+    if (msg) msg.textContent = "无法写入底稿缓存，请重试";
+    return;
+  }
+  location.href = "agent.html";
 }
 
 function useIt(r) {

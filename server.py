@@ -14,6 +14,7 @@ import random
 import re
 import secrets
 import shutil
+import struct
 import subprocess
 import tempfile
 import threading
@@ -30,6 +31,7 @@ import alerts
 import storage_paths
 import understanding_brain
 import sound_catalog
+import audio_remix
 import 素材执行层 as executor
 import feedback_translate as ft
 import memory_system as memory
@@ -1183,9 +1185,92 @@ _PREVIEW_ASSET_KEY_LOCKS = {}
 AUDIO_WORK_SEMAPHORE = threading.BoundedSemaphore(max(2, min(4, os.cpu_count() or 2)))
 _AUDIO_WORK_TLS = threading.local()
 
-# 300s 无损 WAV 导出极吃内存，只锁「渲染+写临时文件」阶段串行执行；流式发回客户端期间不占锁
+# 商用导出支持 1~30 分钟（60~1800s），采用「≤300s 无缝母带 + 分块循环流式写出 WAV」避免 OOM 与临时盘爆满。
+# 仅锁「渲染+写临时文件」阶段串行执行；流式发回客户端期间不占锁。
+COMMERCIAL_MIN_SECONDS = 60
+COMMERCIAL_MAX_SECONDS = 1800
+COMMERCIAL_LOOP_BASE_SECONDS = 300
 _EXPORT_RENDER_SEMAPHORE = threading.BoundedSemaphore(1)
 EXPORT_ACQUIRE_TIMEOUT = 3.0
+
+
+def _pick_seamless_base_seconds(target_seconds):
+    """为目标导出时长挑选可整除的无缝循环母带秒数（≤300s），保证 1~30 分钟任意整分钟无接缝重复。"""
+    target = max(1, int(round(float(target_seconds))))
+    if target <= COMMERCIAL_LOOP_BASE_SECONDS:
+        return target
+    for k in range(2, 31):
+        if target % k == 0 and (target // k) <= COMMERCIAL_LOOP_BASE_SECONDS:
+            return target // k
+    return COMMERCIAL_LOOP_BASE_SECONDS
+
+
+def _parse_pcm_wav_layout(path):
+    """解析 PCM WAV 块布局，返回 (channels, sr, bits_per_sample, block_align, data_offset, data_bytes)；非标准 PCM 返回 None。"""
+    try:
+        file_size = os.path.getsize(path)
+        if file_size < 44:
+            return None
+        with open(path, "rb") as fp:
+            header = fp.read(12)
+            if len(header) != 12 or header[0:4] != b"RIFF" or header[8:12] != b"WAVE":
+                return None
+            audio_format = None
+            channels = sr = bits_per_sample = block_align = 0
+            data_offset = data_bytes = None
+            pos = 12
+            while pos + 8 <= file_size:
+                fp.seek(pos)
+                chunk_hdr = fp.read(8)
+                if len(chunk_hdr) != 8:
+                    break
+                chunk_id, chunk_size = struct.unpack("<4sI", chunk_hdr)
+                payload_pos = pos + 8
+                if chunk_id == b"fmt " and chunk_size >= 16 and payload_pos + 16 <= file_size:
+                    fmt_raw = fp.read(16)
+                    audio_format, channels, sr, _byte_rate, block_align, bits_per_sample = struct.unpack(
+                        "<HHIIHH", fmt_raw
+                    )
+                elif chunk_id == b"data":
+                    data_offset = payload_pos
+                    data_bytes = min(chunk_size, max(0, file_size - payload_pos))
+                    break
+                pos = payload_pos + chunk_size + (chunk_size & 1)
+            if (
+                audio_format != 1
+                or channels <= 0
+                or sr <= 0
+                or bits_per_sample <= 0
+                or block_align <= 0
+                or data_offset is None
+                or not data_bytes
+                or data_bytes % block_align != 0
+            ):
+                return None
+            return (channels, sr, bits_per_sample, block_align, data_offset, data_bytes)
+    except (OSError, struct.error):
+        return None
+
+
+def _build_pcm_wav_header(channels, sr, bits_per_sample, data_bytes):
+    """构造标准 44 字节 RIFF/WAVE PCM 头。"""
+    block_align = channels * (bits_per_sample // 8)
+    return struct.pack(
+        "<4sI4s4sIHHIIHH4sI",
+        b"RIFF",
+        36 + data_bytes,
+        b"WAVE",
+        b"fmt ",
+        16,
+        1,
+        channels,
+        sr,
+        sr * block_align,
+        block_align,
+        bits_per_sample,
+        b"data",
+        data_bytes,
+    )
 
 
 @contextlib.contextmanager
@@ -1209,14 +1294,15 @@ def _audio_work_slot():
 
 
 def _render_wav_to_tempfile(items, seconds):
-    """串行渲染 WAV 到临时文件并立即释放内存数组；繁忙超时返回 None。"""
+    """串行渲染 WAV（长时长自动取可整除无缝母带 ≤300s）到临时文件并释放内存；繁忙超时返回 None。"""
     acquired = _EXPORT_RENDER_SEMAPHORE.acquire(timeout=EXPORT_ACQUIRE_TIMEOUT)
     if not acquired:
         return None
     tmp_path = None
     try:
         os.makedirs(OUT_DIR, exist_ok=True)
-        mix, sr = render(items, seconds)
+        render_sec = _pick_seamless_base_seconds(seconds)
+        mix, sr = render(items, render_sec)
         fd, tmp_path = tempfile.mkstemp(dir=OUT_DIR, prefix=".export_", suffix=".wav")
         with os.fdopen(fd, "wb") as wav_fp:
             executor.write_wav(wav_fp, mix, sr)
@@ -1233,9 +1319,45 @@ def _render_wav_to_tempfile(items, seconds):
         _EXPORT_RENDER_SEMAPHORE.release()
 
 
-def _stream_temp_wav_and_delete(handler, tmp_path, filename, cert_id):
-    """分块流式发送临时 WAV 文件，并在结束后删除临时文件。"""
+def _stream_temp_wav_and_delete(handler, tmp_path, filename, cert_id, target_seconds=None):
+    """分块流式发送临时 WAV 文件（支持把无缝母带按目标时长零拷贝循环扩展），结束后删除临时文件。"""
     try:
+        layout = _parse_pcm_wav_layout(tmp_path) if target_seconds is not None else None
+        if layout is not None:
+            channels, sr, bits_per_sample, block_align, data_offset, base_data_bytes = layout
+            target_data_bytes = int(round(sr * float(target_seconds))) * block_align
+            if target_data_bytes > base_data_bytes:
+                total = 44 + target_data_bytes
+                handler.send_response(200)
+                handler.send_header("Content-Type", "audio/wav")
+                handler.send_cors_headers()
+                handler.send_header("Access-Control-Expose-Headers", "X-Yexi-Cert-Id")
+                handler.send_header("X-Yexi-Cert-Id", cert_id)
+                handler.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+                handler.send_header("Content-Length", str(total))
+                handler.end_headers()
+                with open(tmp_path, "rb") as src:
+                    try:
+                        handler.wfile.write(
+                            _build_pcm_wav_header(channels, sr, bits_per_sample, target_data_bytes)
+                        )
+                        remaining = target_data_bytes
+                        chunk_size = 256 * 1024
+                        while remaining > 0:
+                            src.seek(data_offset)
+                            to_copy_cycle = min(remaining, base_data_bytes)
+                            while to_copy_cycle > 0:
+                                buf = src.read(min(chunk_size, to_copy_cycle))
+                                if not buf:
+                                    return
+                                handler.wfile.write(buf)
+                                n = len(buf)
+                                to_copy_cycle -= n
+                                remaining -= n
+                    except (BrokenPipeError, ConnectionResetError, OSError):
+                        pass
+                return
+
         total = os.path.getsize(tmp_path)
         handler.send_response(200)
         handler.send_header("Content-Type", "audio/wav")
@@ -2249,7 +2371,7 @@ def _reserve_generation_quota(handler):
             "settled": False,
         }, new_status
 
-    # 3. 再扣即刻收支付宝托管次数（即使 30 天全库期已过，剩余次数依然可用免费素材库）
+    # 3. 再扣即刻收支付宝托管次数（即使 3 天全库体验期已过，剩余次数依然可用免费素材库）
     if user and nowpay.ENABLED and nowpay.products_config():
         buyer = str(user["id"])
         with _NOWPAY_LOCK:
@@ -2660,6 +2782,7 @@ def run_agent_chat(handler, data, emit):
         bool(data.get("current_tracks"))
         or bool(data.get("history"))
         or bool(data.get("initial_prompt"))
+        or bool(data.get("base_recipe"))
     )
     allowed, guard_reason = input_guard.check(say, has_context=has_context)
     if not allowed:
@@ -2681,6 +2804,34 @@ def run_agent_chat(handler, data, emit):
     req_ip = rate_limit.client_ip(handler)
     req_lineage_id = str(data.get("lineage_id") or "").strip()[:60]
     has_current = bool(data.get("current_tracks"))
+
+    # 在预占配额前完成底稿权限与边界复核，确保 400/403/404 绝不误扣配额、不调模型
+    voter_votes = (
+        auth_db.get_voter_votes(_voter_key(handler, req_user))
+        if data.get("base_recipe")
+        else set()
+    )
+    base_res = audio_remix.resolve_base_recipe(
+        data.get("base_recipe"),
+        data.get("current_tracks"),
+        data.get("segments"),
+        viewer_user=req_user,
+        voter_votes=voter_votes,
+        builtin_recipes=_BUILTIN_RECIPES,
+        map_tracks_fn=map_client_tracks,
+        contains_local_fn=_contains_local_track,
+        is_first_turn=not bool(req_lineage_id),
+    )
+    if not base_res["ok"]:
+        emit(
+            {
+                "ok": False,
+                "action": "remix_denied",
+                "error": base_res["error"],
+            },
+            base_res["status"],
+        )
+        return
 
     billing_mode = "new"
     active_lineage_id = ""
@@ -2735,17 +2886,12 @@ def run_agent_chat(handler, data, emit):
         except (TypeError, ValueError):
             seconds = 30
 
-        clean_current = map_client_tracks(data.get("current_tracks") or [])
-        current_for_brain = [
-            {
-                "path": os.path.basename(t["rel"]),
-                "weight": round(t["weight"], 2),
-                "pan": round(t["pan"], 2),
-                "mode": t["mode"],
-                "density": round(t["density"], 2),
-            }
-            for t in clean_current
-        ]
+        clean_current = (
+            base_res["tracks"]
+            if base_res.get("tracks")
+            else map_client_tracks(data.get("current_tracks") or [])
+        )
+        current_for_brain = audio_remix.serialize_tracks_for_brain(clean_current)
 
         raw_hist = data.get("history")
         clean_hist = []
@@ -2774,8 +2920,9 @@ def run_agent_chat(handler, data, emit):
             history=clean_hist,
             user_context=ctx,
             qa_round=qa_round,
-            force_compose=force_compose,
+            force_compose=force_compose or bool(base_res.get("has_base")),
             initial_prompt=initial_prompt,
+            base_recipe=base_res.get("prompt_context"),
         )
 
         ai_powered = source in ("Qwen3.8-Flash", "本地模型")
@@ -2909,6 +3056,7 @@ def run_agent_chat(handler, data, emit):
                 "billing_mode": billing_mode,
                 "lineage_id": active_lineage_id,
                 "free_edits_left": free_edits_left,
+                "remix_of": base_res.get("remix_of"),
             }
         )
     finally:
@@ -4877,12 +5025,35 @@ class Handler(BaseHTTPRequestHandler):
             if not items:
                 self.send_json({"error": "配方里没有可用素材"}, 400)
                 return
-            try:
-                sec = int(data.get("seconds", 30))
-            except (TypeError, ValueError):
-                sec = 30
-            if sec not in (30, 180, 300):
-                sec = 30
+            raw_sec = data.get("seconds")
+            if raw_sec is None and "minutes" in data:
+                raw_min = data.get("minutes")
+                if isinstance(raw_min, bool):
+                    self.send_json({"error": "商用导出时长仅支持 1~30 分钟（60~1800 秒）"}, 400)
+                    return
+                try:
+                    raw_sec = float(raw_min) * 60
+                except (TypeError, ValueError):
+                    self.send_json({"error": "商用导出时长仅支持 1~30 分钟（60~1800 秒）"}, 400)
+                    return
+            if raw_sec is None:
+                sec = COMMERCIAL_MIN_SECONDS
+            else:
+                if isinstance(raw_sec, bool):
+                    self.send_json({"error": "商用导出时长仅支持 1~30 分钟（60~1800 秒）"}, 400)
+                    return
+                try:
+                    sec_f = float(raw_sec)
+                except (TypeError, ValueError):
+                    self.send_json({"error": "商用导出时长仅支持 1~30 分钟（60~1800 秒）"}, 400)
+                    return
+                if not sec_f.is_integer():
+                    self.send_json({"error": "商用导出时长仅支持 1~30 分钟（60~1800 秒）"}, 400)
+                    return
+                sec = int(sec_f)
+                if sec < COMMERCIAL_MIN_SECONDS or sec > COMMERCIAL_MAX_SECONDS:
+                    self.send_json({"error": "商用导出时长仅支持 1~30 分钟（60~1800 秒）"}, 400)
+                    return
 
             # 校验授权来源：本地包期/买断 -> 即刻收包期/买断 -> 本地按次包 -> 即刻收按次包
             buyer = str(user["id"])
@@ -5001,7 +5172,9 @@ class Handler(BaseHTTPRequestHandler):
                     "YX-CC0-" + time.strftime("%Y%m%d") + "-" + secrets.token_hex(3).upper()
                 )
                 keep_tmp_for_stream = True
-                _stream_temp_wav_and_delete(self, tmp_path, "yexi_commercial.wav", cert_id)
+                _stream_temp_wav_and_delete(
+                    self, tmp_path, "yexi_commercial.wav", cert_id, target_seconds=sec
+                )
             finally:
                 if not keep_tmp_for_stream and tmp_path and os.path.exists(tmp_path):
                     try:

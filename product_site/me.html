@@ -532,9 +532,9 @@
 <div class="tabbar"></div>
 
 <script src="auth_ui.js?v=1c2e2cf9dd0a"></script>
-<script src="pay_ui.js?v=bf6406c0a589"></script>
+<script src="pay_ui.js?v=cf676d618f95"></script>
 <script src="yexi_shell.js?v=31ca97588133"></script>
-<script src="yexi_catalog.js?v=df11c1d4e074"></script>
+<script src="yexi_catalog.js?v=1cfe85aab2fe"></script>
 <script src="feedback_ui.js?v=9f58a72ac862"></script>
 <script>
 var API = YEXI_API;
@@ -721,6 +721,74 @@ function playRecipe(playKey, opts) {
     .catch(function(e) {
       if (msgEl) msgEl.textContent = "连接失败：" + e.message;
     });
+}
+
+function _hasLocalTrack(items) {
+  var arr = Array.isArray(items) ? items : [];
+  for (var i = 0; i < arr.length; i++) {
+    var p = String((arr[i] && arr[i].path) || "");
+    if (p.indexOf("local_") === 0) return true;
+  }
+  return false;
+}
+
+function openInAi(recipe, sourceType, asRemix, msgElId) {
+  var msgEl = msgElId ? document.getElementById(msgElId) : null;
+  var segCnt = (recipe && recipe.segment_count) || (recipe && Array.isArray(recipe.segments) ? recipe.segments.length : 0);
+  if (segCnt > 0) {
+    if (msgEl) msgEl.textContent = "多段落时间线拼接暂请在工坊时间线调整";
+    return;
+  }
+  var items = (recipe && (recipe.items || recipe.tracks)) || [];
+  if (_hasLocalTrack(items)) {
+    if (msgEl) msgEl.textContent = "包含本机私密声音，仅限本机收听，暂不支持发给 AI";
+    return;
+  }
+  if (!items.length) {
+    if (msgEl) msgEl.textContent = "这个作品没有可用的站内声轨";
+    return;
+  }
+  if (sourceType === "community_post" && (recipe.items_locked || (recipe.remix_policy === "listen_only" && !recipe.is_mine))) {
+    if (msgEl) msgEl.textContent = "该作品暂未开放二创或尚未解锁";
+    return;
+  }
+  var cleanTracks = [];
+  for (var i = 0; i < items.length; i++) {
+    var it = items[i];
+    if (!it || !it.path) continue;
+    cleanTracks.push({
+      path: String(it.path),
+      weight: parseFloat(it.weight) || 0.5,
+      pan: typeof it.pan === "number" ? it.pan : 0,
+      mode: it.mode === "intermittent" ? "intermittent" : "loop",
+      density: typeof it.density === "number" ? it.density : 0.4
+    });
+  }
+  var remixOf = null;
+  if (asRemix && recipe.id) {
+    remixOf = {
+      id: String(recipe.id),
+      title: String(recipe.title || "夜息声景"),
+      author: String(recipe.author || "夜息")
+    };
+  } else if (recipe.remix_of && recipe.remix_of.title) {
+    remixOf = recipe.remix_of;
+  }
+  try {
+    sessionStorage.setItem("yexi_agent_seed", JSON.stringify({
+      source_type: sourceType,
+      source_id: String(recipe.id || recipe.key || ""),
+      title: String(recipe.title || "我的声景"),
+      author: String(recipe.author || ""),
+      story: String(recipe.story || recipe.say || ""),
+      tracks: cleanTracks,
+      remix_of: remixOf
+    }));
+  } catch (e) {
+    if (msgEl) msgEl.textContent = "无法写入底稿缓存，请重试";
+    return;
+  }
+  location.href = "agent.html";
 }
 
 function openInDiy(recipe, asRemix) {
@@ -1115,6 +1183,7 @@ function renderMineTab(container) {
           '<div class="card-acts">' +
             '<button type="button" class="y-btn-ghost" id="play_post_' + yEscape(p.id) + '">' + (activePlayId === ("post_" + p.id) ? "暂停" : "试听") + '</button>' +
             '<button type="button" class="y-btn-primary" id="diy_post_' + yEscape(p.id) + '">进工坊调整</button>' +
+            '<button type="button" class="y-btn-ghost" id="ai_post_' + yEscape(p.id) + '">交给 AI 改</button>' +
             '<button type="button" class="btn-danger-ghost" id="del_post_' + yEscape(p.id) + '">删除</button>' +
           '</div>' +
           '<div class="item-msg" id="msg_post_' + yEscape(p.id) + '"></div>' +
@@ -1154,6 +1223,7 @@ function renderMineTab(container) {
           '<div class="card-acts">' +
             '<button type="button" class="y-btn-ghost" id="play_draft_' + yEscape(c.id) + '">' + (activePlayId === ("draft_" + c.id) ? "暂停" : "试听") + '</button>' +
             '<button type="button" class="y-btn-primary" id="diy_draft_' + yEscape(c.id) + '">打开编辑</button>' +
+            '<button type="button" class="y-btn-ghost" id="ai_draft_' + yEscape(c.id) + '">交给 AI 改</button>' +
             '<button type="button" class="btn-danger-ghost" id="del_draft_' + yEscape(c.id) + '">删除</button>' +
           '</div>' +
           '<div class="item-msg" id="msg_draft_' + yEscape(c.id) + '"></div>' +
@@ -1195,6 +1265,7 @@ function renderMineTab(container) {
             '<div class="card-acts">' +
               '<button type="button" class="y-btn-ghost" id="play_' + aiKey + '">' + (activePlayId === aiKey ? "暂停" : "试听") + '</button>' +
               '<button type="button" class="y-btn-primary" id="diy_' + aiKey + '">去工坊接着改</button>' +
+              '<button type="button" class="y-btn-ghost" id="ai_' + aiKey + '">交给 AI 改</button>' +
               '<button type="button" class="btn-danger-ghost" id="del_' + aiKey + '">删除</button>' +
             '</div>' +
             '<div class="item-msg" id="msg_' + aiKey + '"></div>' +
@@ -1217,6 +1288,9 @@ function renderMineTab(container) {
       };
       document.getElementById("diy_" + aiKey).onclick = function() {
         openInDiy({ title: a.title, items: a.items, id: "" }, false);
+      };
+      document.getElementById("ai_" + aiKey).onclick = function() {
+        openInAi({ title: a.title, items: a.items, key: a.key, say: a.say }, "ai_recipe", false, "msg_" + aiKey);
       };
       document.getElementById("del_" + aiKey).onclick = function() {
         var msgEl = document.getElementById("msg_" + aiKey);
@@ -1250,6 +1324,9 @@ function renderMineTab(container) {
       };
       document.getElementById("diy_" + pKey).onclick = function() {
         openInDiy(p, false);
+      };
+      document.getElementById("ai_" + pKey).onclick = function() {
+        openInAi(p, "my_post", false, "msg_" + pKey);
       };
       document.getElementById("del_" + pKey).onclick = function() {
         var tokens = readLocalJson(POST_TOKENS_KEY, {});
@@ -1296,6 +1373,9 @@ function renderMineTab(container) {
       };
       document.getElementById("diy_" + dKey).onclick = function() {
         openInDiy(c, false);
+      };
+      document.getElementById("ai_" + dKey).onclick = function() {
+        openInAi(c, "custom_recipe", false, "msg_" + dKey);
       };
       document.getElementById("del_" + dKey).onclick = function() {
         yPost("/api/recipes/delete", { id: c.id })
@@ -1381,6 +1461,7 @@ function renderBorrowedTab(container) {
         '<div class="card-acts">' +
           '<button type="button" class="y-btn-ghost" id="play_star_' + yEscape(r.id) + '">' + (activePlayId === ("star_" + r.id) ? "暂停" : "试听") + '</button>' +
           (canRemix ? '<button type="button" class="y-btn-primary" id="remix_star_' + yEscape(r.id) + '">↻ Remix 微调</button>' : '') +
+          (canRemix ? '<button type="button" class="y-btn-ghost" id="ai_star_' + yEscape(r.id) + '">交给 AI 改</button>' : '') +
           '<button type="button" class="btn-danger-ghost" id="unstar_star_' + yEscape(r.id) + '">移出夜藏</button>' +
         '</div>' +
         '<div class="item-msg" id="msg_star_' + yEscape(r.id) + '"></div>' +
@@ -1417,6 +1498,12 @@ function renderBorrowedTab(container) {
       if (rmxBtn) {
         rmxBtn.onclick = function() {
           openInDiy(r, true);
+        };
+      }
+      var aiStarBtn = document.getElementById("ai_" + key);
+      if (aiStarBtn) {
+        aiStarBtn.onclick = function() {
+          openInAi(r, isBuiltin ? "builtin" : "community_post", true, "msg_" + key);
         };
       }
 

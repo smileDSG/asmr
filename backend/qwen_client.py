@@ -9,6 +9,7 @@ import urllib.request
 import urllib.error
 
 import sound_catalog
+import audio_remix
 
 URL = "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions"
 MODEL = "qwen3.8-flash"
@@ -311,6 +312,7 @@ def design_soundscape(
     qa_round=0,
     force_compose=False,
     initial_prompt="",
+    base_recipe=None,
 ):
     # 多轮问答共创与声景编排：支持 ask 追问与 compose 出稿双模式
     messages = [{"role": "system", "content": AGENT_SYSTEM_PROMPT}]
@@ -322,6 +324,9 @@ def design_soundscape(
             "has_current_tracks": bool(current_tracks),
         }, ensure_ascii=False)
     ]
+    base_prompt = audio_remix.format_base_recipe_prompt(base_recipe)
+    if base_prompt:
+        context_parts.append(base_prompt)
     if user_context:
         context_parts.append("【用户耳朵档案与记忆】\n" + json.dumps(user_context, ensure_ascii=False))
     if current_tracks:

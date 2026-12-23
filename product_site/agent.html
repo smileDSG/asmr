@@ -565,6 +565,168 @@
     padding: 4px 11px;
   }
 
+  .ver-mode-badge.seed {
+    background: rgba(142, 224, 197, 0.16);
+    color: #cffbe9;
+  }
+
+  /* 引用作品弹窗 */
+  .rp-mask {
+    position: fixed;
+    inset: 0;
+    z-index: 90;
+    background: rgba(6, 4, 14, 0.72);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+  }
+  .rp-mask.open { display: flex; }
+  .rp-modal {
+    width: 100%;
+    max-width: 560px;
+    max-height: 82vh;
+    background: rgba(20, 16, 34, 0.96);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 20px;
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.58);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .rp-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 16px 18px 10px;
+  }
+  .rp-head h3 {
+    margin: 0;
+    font-size: 16px;
+    color: #f4efff;
+    font-weight: 600;
+  }
+  .rp-close {
+    border: none;
+    background: rgba(255, 255, 255, 0.08);
+    color: #e9e2fb;
+    width: 30px;
+    height: 30px;
+    border-radius: 999px;
+    font-size: 18px;
+    line-height: 1;
+    cursor: pointer;
+  }
+  .rp-tabs {
+    display: flex;
+    gap: 8px;
+    padding: 0 18px 12px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  }
+  .rp-tab {
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    background: rgba(255, 255, 255, 0.04);
+    color: rgba(235, 228, 255, 0.78);
+    border-radius: 999px;
+    padding: 5px 14px;
+    font-size: 12.5px;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  .rp-tab.on {
+    background: rgba(var(--y-accent-rgb), 0.24);
+    border-color: rgba(var(--y-warm-rgb), 0.42);
+    color: #fff2e2;
+  }
+  .rp-body {
+    padding: 14px 18px 18px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .rp-state {
+    padding: 28px 12px;
+    text-align: center;
+    font-size: 13px;
+    color: rgba(226, 218, 248, 0.72);
+    line-height: 1.6;
+  }
+  .rp-retry {
+    margin-top: 10px;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    background: rgba(255, 255, 255, 0.08);
+    color: #f4efff;
+    border-radius: 999px;
+    padding: 5px 14px;
+    font-size: 12.5px;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  .rp-item {
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    background: rgba(255, 255, 255, 0.035);
+    border-radius: 14px;
+    padding: 12px 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .rp-item.disabled { opacity: 0.56; }
+  .rp-item-main { min-width: 0; flex: 1 1 auto; }
+  .rp-item-title {
+    font-size: 14px;
+    font-weight: 600;
+    color: #f4efff;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .rp-badge {
+    font-size: 11px;
+    font-weight: 400;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.08);
+    color: rgba(235, 228, 255, 0.8);
+  }
+  .rp-item-meta {
+    margin-top: 4px;
+    font-size: 12px;
+    color: rgba(226, 218, 248, 0.65);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .rp-item-warn {
+    margin-top: 4px;
+    font-size: 11.5px;
+    color: #f5b997;
+  }
+  .rp-pick-btn {
+    flex: 0 0 auto;
+    border: none;
+    background: rgba(var(--y-accent-rgb), 0.24);
+    color: #ffe9cf;
+    border-radius: 999px;
+    padding: 6px 13px;
+    font-size: 12.5px;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  .rp-pick-btn:hover:not(:disabled) {
+    background: rgba(var(--y-accent-rgb), 0.36);
+  }
+  .rp-pick-btn:disabled {
+    cursor: not-allowed;
+    background: rgba(255, 255, 255, 0.06);
+    color: rgba(226, 218, 248, 0.45);
+  }
+
   /* 底部常驻聊天输入区（播放交给对话里的版本卡） */
   .agent-dock-fixed {
     position: fixed;
@@ -743,6 +905,7 @@
     <div class="chat-dock-status" id="status"></div>
     <div class="chat-edit-hint" id="editHintLine"></div>
     <div class="dock-tools">
+      <button type="button" class="hero-tool-btn" id="pickRecipeBtn" title="引用个人作品或广场可二创作品交给 AI 改编"><svg class="y-ico-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span>引用作品</span></button>
       <button type="button" class="hero-tool-btn" id="timerBtn" title="点击切换睡眠定时"><svg class="y-ico-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span id="timerLabel">定时</span></button>
       <button type="button" class="hero-tool-btn" id="lightsOutBtn" title="熄灭界面只留夜色与声音"><svg class="y-ico-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg><span>熄灯</span></button>
     </div>
@@ -752,6 +915,23 @@
     <div class="chat-input-row">
       <textarea id="say" class="chat-textarea" rows="1" placeholder="说说你想听什么声音（例：睡不着，想要窗外暖一点的夜雨）" autocomplete="off"></textarea>
       <button type="button" class="chat-send-btn" id="genBtn" title="新生成 1 段扣 1 次（附带 3 次免费修改）；用完后继续改每扣 1 次可改 2 次；追问不扣，DIY 手动调不限次">发送</button>
+    </div>
+  </div>
+</div>
+
+<!-- 引用作品弹窗 -->
+<div class="rp-mask" id="recipePickerModal" role="dialog" aria-modal="true" aria-labelledby="rpTitle">
+  <div class="rp-modal">
+    <div class="rp-head">
+      <h3 id="rpTitle">引用作品交给 AI 二创</h3>
+      <button type="button" class="rp-close" id="rpCloseBtn" aria-label="关闭">×</button>
+    </div>
+    <div class="rp-tabs">
+      <button type="button" class="rp-tab on" data-rptab="mine">我的作品</button>
+      <button type="button" class="rp-tab" data-rptab="community">广场可二创</button>
+    </div>
+    <div class="rp-body" id="rpBody">
+      <div class="rp-state">正在读取作品列表…</div>
     </div>
   </div>
 </div>
@@ -767,9 +947,9 @@
 <div class="tabbar"></div>
 
 <script src="auth_ui.js?v=1c2e2cf9dd0a"></script>
-<script src="pay_ui.js?v=bf6406c0a589"></script>
+<script src="pay_ui.js?v=cf676d618f95"></script>
 <script src="yexi_shell.js?v=31ca97588133"></script>
-<script src="yexi_catalog.js?v=df11c1d4e074"></script>
+<script src="yexi_catalog.js?v=1cfe85aab2fe"></script>
 <script src="yexi_mixer.js?v=df5a72534d05"></script>
 <script>
 var API = YEXI_API;
@@ -794,6 +974,8 @@ var COLLECTED_LABELS = [
 
 var CONV_KEY = "yexi_agent_conv_v1";
 var BG_TASK_KEY = "yexi_bg_gen_task_v1";
+var SEED_KEY = "yexi_agent_seed";
+var LOCAL_WORKS_KEY = "yezi_custom_recipes_v1";
 
 var versions = [];
 var chatHistory = [];
@@ -802,6 +984,7 @@ var initialPrompt = "";
 var qaRound = 0;
 var inConversation = false;
 var activeVersionIdx = -1;
+var activeBaseRecipe = null;
 var isPlaying = false;
 var isSending = false;
 var masterVolume = 0.85;
@@ -885,7 +1068,8 @@ function saveConvState() {
       chatItems: chatItems.slice(-40),
       initialPrompt: initialPrompt,
       qaRound: qaRound,
-      activeVersionIdx: activeVersionIdx
+      activeVersionIdx: activeVersionIdx,
+      activeBaseRecipe: activeBaseRecipe
     }));
   } catch (e) {}
 }
@@ -1001,7 +1185,7 @@ function updatePlaybackUI() {
     genBtn.textContent = "发送";
   } else {
     sayInput.placeholder = "说说你想听什么声音（例：睡不着，想要窗外暖一点的夜雨）";
-    if (editHintEl) editHintEl.textContent = "Enter 发送 · Shift+Enter 换行";
+    if (editHintEl) editHintEl.textContent = "";
     genBtn.textContent = "发送";
   }
 }
@@ -1460,10 +1644,16 @@ function appendAiTurnCard(ver, verIdxOverride, skipSave) {
       '</div>';
   }
 
-  var modeBadgeHtml = (ver.aiPowered ?
-    '<span class="ver-mode-badge ai">AI 定制</span>' :
-    '<span class="ver-mode-badge">快速匹配</span>') +
-    (ver.fullAccess ? '<span class="ver-mode-badge ai">全库 41 段</span>' : '');
+  var modeBadgeHtml = "";
+  if (ver.isSeed) {
+    var srcLabel = ver.seedLabel || "底稿";
+    modeBadgeHtml = '<span class="ver-mode-badge seed">' + yEscape(srcLabel) + '</span>';
+  } else {
+    modeBadgeHtml = (ver.aiPowered ?
+      '<span class="ver-mode-badge ai">AI 定制</span>' :
+      '<span class="ver-mode-badge">快速匹配</span>') +
+      (ver.fullAccess ? '<span class="ver-mode-badge ai">全库 41 段</span>' : '');
+  }
 
   var replyHtml = ver.reply ? ('<div class="msg-ai-bubble">' + yEscape(ver.reply) + '</div>') : '';
 
@@ -1486,7 +1676,7 @@ function appendAiTurnCard(ver, verIdxOverride, skipSave) {
       '<div class="ver-tracks">' + tracksHtml + '</div>' +
       (ver.catalogDowngraded ? '<div><button type="button" class="ver-upgrade-tip">当前为 12 段免费替代 · 解锁全库 41 段（收藏作品到期后仍永久可听）›</button></div>' : '') +
       '<div class="ver-actions">' +
-        '<button type="button" class="ver-act-btn' + (ver.kept ? ' on' : '') + '" data-act="keep">' + (ver.kept ? '已收藏' : '收藏配方') + '</button>' +
+        (ver.isSeed ? '' : ('<button type="button" class="ver-act-btn' + (ver.kept ? ' on' : '') + '" data-act="keep">' + (ver.kept ? '已收藏' : '收藏配方') + '</button>')) +
         '<button type="button" class="ver-act-btn primary" data-act="diy" title="自己拖滑块调，不限次数、不扣次数">去 DIY 微调</button>' +
         '<button type="button" class="ver-act-btn" data-act="player">全屏助眠</button>' +
       '</div>' +
@@ -1502,10 +1692,18 @@ function appendAiTurnCard(ver, verIdxOverride, skipSave) {
     '<div class="msg-ai-col">' + replyHtml + cardHtml + followHtml + '</div>';
 
   row.querySelector(".ver-play-btn").onclick = function() { playVersion(verIdx); };
-  row.querySelector('[data-act="keep"]').onclick = function() { saveFeedbackGood(verIdx, this); };
+  var keepBtn = row.querySelector('[data-act="keep"]');
+  if (keepBtn) keepBtn.onclick = function() { saveFeedbackGood(verIdx, this); };
   row.querySelector('[data-act="diy"]').onclick = function() {
     var code = yEncodeMix({ title: ver.title, tracks: ver.tracks });
-    location.href = code ? ("diy.html#mix=" + encodeURIComponent(code)) : "diy.html";
+    if (code && ver.remixOf && ver.remixOf.id) {
+      var qs = "?remix_id=" + encodeURIComponent(ver.remixOf.id) +
+        "&remix_title=" + encodeURIComponent(ver.remixOf.title || "") +
+        "&remix_author=" + encodeURIComponent(ver.remixOf.author || "夜息");
+      location.href = "diy.html" + qs + "#mix=" + encodeURIComponent(code);
+    } else {
+      location.href = code ? ("diy.html#mix=" + encodeURIComponent(code)) : "diy.html";
+    }
   };
   row.querySelector('[data-act="player"]').onclick = function() { openFullPlayer(ver); };
 
@@ -1569,33 +1767,31 @@ function sendTurn(rawSay, forceCompose) {
   var curVer = getActiveVersion() || (versions.length > 0 ? versions[versions.length - 1] : null);
   var currentTracksPayload = curVer ? curVer.tracks : [];
   var currentLineageId = curVer ? (curVer.lineageId || "") : "";
-
-  bgContext = { say: say, forceCompose: !!forceCompose };
-  bgThinker = thinker;
-
-  yPost("/api/task/submit", {
+  var reqForceCompose = !!forceCompose || !!(curVer && curVer.isSeed);
+  var reqPayload = {
     say: say,
     initial_prompt: initialPrompt,
     qa_round: qaRound,
-    force_compose: !!forceCompose,
+    force_compose: reqForceCompose,
     current_tracks: currentTracksPayload,
     lineage_id: currentLineageId,
     history: chatHistory.slice(-6),
     seconds: 30
-  })
+  };
+  if (activeBaseRecipe) {
+    reqPayload.base_recipe = activeBaseRecipe;
+  }
+
+  bgContext = { say: say, forceCompose: reqForceCompose };
+  bgThinker = thinker;
+
+  yPost("/api/task/submit", reqPayload)
   .then(function(r) {
     if (r.status === 404) {
       clearBgTask();
-      return yPost("/api/agent_chat", {
-        say: say,
-        initial_prompt: initialPrompt,
-        qa_round: qaRound,
-        force_compose: !!forceCompose,
-        current_tracks: currentTracksPayload,
-        lineage_id: currentLineageId,
-        history: chatHistory.slice(-6),
-        seconds: 30
-      }).then(function(r2) { return r2.json(); }).then(function(d2) { handleGenResult(d2); });
+      return yPost("/api/agent_chat", reqPayload)
+        .then(function(r2) { return r2.json(); })
+        .then(function(d2) { handleGenResult(d2); });
     }
     return r.json().then(function(s) {
       if (!s.ok || !s.taskId) throw new Error(s.error || "提交任务失败");
@@ -1714,8 +1910,9 @@ function handleGenResult(d) {
 
   var editsLeftNum = typeof d.free_edits_left === "number" ? d.free_edits_left : 0;
   var activeLineageId = d.lineage_id || "";
+  var hasSeedV0 = versions.length > 0 && versions[0].isSeed;
   var ver = {
-    verNum: versions.length + 1,
+    verNum: hasSeedV0 ? versions.length : (versions.length + 1),
     say: say,
     title: d.title || "夜息声景",
     reply: d.reply || "已为你配好这版夜色。",
@@ -1729,6 +1926,7 @@ function handleGenResult(d) {
     followups: d.followups || ["再轻柔一点", "加点夜风", "稳一点"],
     lineageId: activeLineageId,
     freeEditsLeft: editsLeftNum,
+    remixOf: d.remix_of || (activeBaseRecipe && activeBaseRecipe.remix_of) || null,
     kept: false
   };
   if (activeLineageId) {
@@ -1806,6 +2004,13 @@ function pollBgTask() {
         var failedResult = s.result || {};
         if (failedResult.action === "quota" || failedResult.action === "blocked") {
           handleGenResult(failedResult);
+        } else if (failedResult.action === "remix_denied") {
+          if (bgThinker) bgThinker.stop();
+          clearBgTask();
+          setStatus(failedResult.error || s.error || "该作品暂不支持交给 AI 改编", true);
+          isSending = false;
+          genBtn.disabled = false;
+          updatePlaybackUI();
         } else {
           if (bgThinker) bgThinker.stop();
           clearBgTask();
@@ -1990,14 +2195,329 @@ function resetConversation() {
   qaRound = 0;
   inConversation = false;
   activeVersionIdx = -1;
+  activeBaseRecipe = null;
   isSending = false;
   genBtn.disabled = false;
   chatStream.innerHTML = "";
+  if (sayInput) {
+    sayInput.placeholder = "说说你想听什么声音（例：睡不着，想要窗外暖一点的夜雨）";
+  }
   setStatus("");
   updatePlaybackUI();
   sayInput.focus();
 }
 newChatBtn.onclick = resetConversation;
+
+function _hasLocalTrack(items) {
+  var arr = Array.isArray(items) ? items : [];
+  for (var i = 0; i < arr.length; i++) {
+    var p = String((arr[i] && arr[i].path) || "");
+    if (p.indexOf("local_") === 0) return true;
+  }
+  return false;
+}
+
+function _seedBadgeText(seed) {
+  var st = seed && seed.source_type;
+  if (st === "builtin") return "底稿 · 官方预设";
+  if (st === "community_post") return "底稿 · 来自广场" + (seed.author ? (" @" + seed.author) : "");
+  if (st === "my_post") return "底稿 · 我发布的";
+  if (st === "ai_recipe") return "底稿 · AI 收藏";
+  return "底稿 · 个人草稿";
+}
+
+function loadSeedRecipe(seed) {
+  if (!seed || !Array.isArray(seed.tracks) || seed.tracks.length === 0) {
+    setStatus("底稿配方为空，无法载入二创", true);
+    return false;
+  }
+  if (Array.isArray(seed.segments) && seed.segments.length > 0) {
+    setStatus("多段落时间线拼接暂不支持直接交给 AI 改，请在工坊时间线调整", true);
+    return false;
+  }
+  if (_hasLocalTrack(seed.tracks)) {
+    setStatus("包含本机私密声音，仅限本机收听，暂不支持发给 AI 改编", true);
+    return false;
+  }
+  var enriched = enrichTracks(seed.tracks);
+  if (!enriched.length) {
+    setStatus("底稿配方没有可用的站内声轨", true);
+    return false;
+  }
+
+  resetConversation();
+  var title = String(seed.title || "夜息声景").slice(0, 60);
+  var srcType = String(seed.source_type || "custom_recipe");
+  var srcId = String(seed.source_id || "");
+  var remixOf = (seed.remix_of && seed.remix_of.title) ? seed.remix_of : null;
+
+  activeBaseRecipe = {
+    source_type: srcType,
+    source_id: srcId,
+    title: title,
+    author: String(seed.author || ""),
+    story: String(seed.story || "").slice(0, 160),
+    tracks: enriched,
+    remix_of: remixOf
+  };
+  inConversation = true;
+  initialPrompt = "基于《" + title + "》二创改编";
+
+  var seedLabel = _seedBadgeText(seed);
+  var v0 = {
+    verNum: 0,
+    isSeed: true,
+    seedLabel: seedLabel,
+    say: "",
+    title: title,
+    reply: "已载入《" + title + "》作为二创底稿（带入试听免费）。直接告诉我你想怎么改，第 1 次 AI 改编扣 1 次机会并附带 3 次免费微调。",
+    aiPowered: false,
+    fullAccess: false,
+    catalogDowngraded: false,
+    finalPrompt: seed.story ? String(seed.story).slice(0, 80) : (seedLabel + " · 可先试听再改造"),
+    collected: {},
+    intent: {},
+    tracks: enriched,
+    followups: ["改得更暖更稳", "加一点窗外微雨", "轻柔一点不刺耳"],
+    lineageId: "",
+    freeEditsLeft: 0,
+    remixOf: remixOf,
+    kept: false
+  };
+  versions.push(v0);
+  activeVersionIdx = 0;
+  appendAiTurnCard(v0, 0, false);
+  updatePlaybackUI();
+  if (sayInput) {
+    sayInput.placeholder = "告诉 AI 想怎么改《" + title + "》…";
+    sayInput.focus();
+  }
+  saveConvState();
+  return true;
+}
+
+// ===== 引用作品弹窗（双向互通：5 态覆盖） =====
+var rpModal = document.getElementById("recipePickerModal");
+var rpBody = document.getElementById("rpBody");
+var rpCloseBtn = document.getElementById("rpCloseBtn");
+var pickRecipeBtn = document.getElementById("pickRecipeBtn");
+var rpTab = "mine";
+var rpCache = { loaded: false, error: "", mine: [], community: [] };
+
+function readLocalDrafts() {
+  try {
+    var raw = localStorage.getItem(LOCAL_WORKS_KEY);
+    var arr = raw ? JSON.parse(raw) : [];
+    return Array.isArray(arr) ? arr : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function buildMinePickerItems(hub) {
+  var list = [];
+  var myPosts = (hub && Array.isArray(hub.my_posts)) ? hub.my_posts : [];
+  var customs = (hub && Array.isArray(hub.custom_recipes)) ? hub.custom_recipes : readLocalDrafts();
+  var ais = (hub && Array.isArray(hub.ai_recipes)) ? hub.ai_recipes : [];
+  var starred = (hub && Array.isArray(hub.starred_posts)) ? hub.starred_posts : [];
+
+  for (var i = 0; i < myPosts.length; i++) {
+    var p = myPosts[i];
+    list.push({
+      source_type: "my_post",
+      source_id: String(p.id || ""),
+      badge: "我发布的",
+      title: p.title || "未命名作品",
+      author: p.author || "",
+      story: p.story || "",
+      tracks: p.items || [],
+      segments: p.segments || [],
+      segment_count: p.segment_count || 0,
+      remix_of: p.remix_of || null
+    });
+  }
+  for (var j = 0; j < customs.length; j++) {
+    var c = customs[j];
+    list.push({
+      source_type: "custom_recipe",
+      source_id: String(c.id || ""),
+      badge: "工坊草稿",
+      title: c.title || "未命名草稿",
+      author: "",
+      story: "",
+      tracks: c.tracks || c.items || [],
+      segments: c.segments || [],
+      segment_count: Array.isArray(c.segments) ? c.segments.length : 0,
+      remix_of: null
+    });
+  }
+  for (var k = 0; k < ais.length; k++) {
+    var a = ais[k];
+    list.push({
+      source_type: "ai_recipe",
+      source_id: String(a.key || ""),
+      badge: "AI 收藏",
+      title: a.title || "AI 配声收藏",
+      author: "",
+      story: a.say || "",
+      tracks: a.items || [],
+      segments: [],
+      segment_count: 0,
+      remix_of: null
+    });
+  }
+  for (var s = 0; s < starred.length; s++) {
+    var sp = starred[s];
+    if (sp.items_locked || (sp.remix_policy === "listen_only" && !sp.is_mine)) continue;
+    list.push({
+      source_type: "community_post",
+      source_id: String(sp.id || ""),
+      badge: "借来的夜晚",
+      title: sp.title || "广场声景",
+      author: sp.author || "深夜旅人",
+      story: sp.story || "",
+      tracks: sp.items || [],
+      segments: sp.segments || [],
+      segment_count: sp.segment_count || 0,
+      remix_of: { id: String(sp.id || ""), title: sp.title || "夜息声景", author: sp.author || "深夜旅人" }
+    });
+  }
+  return list;
+}
+
+function buildCommunityPickerItems(posts) {
+  var list = [];
+  var arr = Array.isArray(posts) ? posts : [];
+  for (var i = 0; i < arr.length; i++) {
+    var p = arr[i];
+    if (!p || p.items_locked) continue;
+    if (!p.is_mine && p.remix_policy === "listen_only") continue;
+    list.push({
+      source_type: p.is_mine ? "my_post" : "community_post",
+      source_id: String(p.id || ""),
+      badge: p.remix_policy === "open" ? "完全公开" : "已解锁可改",
+      title: p.title || "深夜声景",
+      author: p.author || "深夜旅人",
+      story: p.story || "",
+      tracks: p.items || [],
+      segments: p.segments || [],
+      segment_count: p.segment_count || 0,
+      remix_of: p.is_mine ? (p.remix_of || null) : {
+        id: String(p.id || ""),
+        title: p.title || "夜息声景",
+        author: p.author || "深夜旅人"
+      }
+    });
+  }
+  return list;
+}
+
+function renderPickerBody() {
+  if (!rpBody) return;
+  if (rpCache.error) {
+    rpBody.innerHTML = '<div class="rp-state">' + yEscape(rpCache.error) +
+      '<br><button type="button" class="rp-retry" id="rpRetryBtn">重试加载</button></div>';
+    var retryBtn = document.getElementById("rpRetryBtn");
+    if (retryBtn) retryBtn.onclick = loadPickerData;
+    return;
+  }
+  var list = rpTab === "community" ? rpCache.community : rpCache.mine;
+  if (!list || list.length === 0) {
+    rpBody.innerHTML = '<div class="rp-state">' +
+      (rpTab === "community"
+        ? "暂无已解锁的可二创广场作品 · 可先去配方广场「借我一晚」解锁"
+        : "还没有可引用的个人作品 · 可先去工坊调一段或切换到「广场可二创」") +
+      '</div>';
+    return;
+  }
+  var html = "";
+  for (var i = 0; i < list.length; i++) {
+    var it = list[i];
+    var isSeg = (it.segment_count && it.segment_count > 0) || (Array.isArray(it.segments) && it.segments.length > 0);
+    var isLocal = _hasLocalTrack(it.tracks);
+    var isEmpty = !Array.isArray(it.tracks) || it.tracks.length === 0;
+    var disabledReason = isSeg
+      ? "多段落时间线拼接暂请在工坊时间线调整"
+      : (isLocal ? "包含本机私密声音，仅限本机收听，暂不支持发给 AI" : (isEmpty ? "没有可用的站内声轨" : ""));
+    var metaParts = [];
+    if (it.author) metaParts.push("@" + it.author);
+    if (!isEmpty) metaParts.push(it.tracks.length + " 轨");
+    if (it.story) metaParts.push(String(it.story).slice(0, 28));
+    html +=
+      '<div class="rp-item' + (disabledReason ? ' disabled' : '') + '">' +
+        '<div class="rp-item-main">' +
+          '<div class="rp-item-title">' + yEscape(it.title) + '<span class="rp-badge">' + yEscape(it.badge) + '</span></div>' +
+          (metaParts.length ? '<div class="rp-item-meta">' + yEscape(metaParts.join(" · ")) + '</div>' : '') +
+          (disabledReason ? '<div class="rp-item-warn">' + yEscape(disabledReason) + '</div>' : '') +
+        '</div>' +
+        '<button type="button" class="rp-pick-btn" data-rpidx="' + i + '"' + (disabledReason ? ' disabled' : '') + '>引用</button>' +
+      '</div>';
+  }
+  rpBody.innerHTML = html;
+
+  var btns = rpBody.querySelectorAll(".rp-pick-btn");
+  for (var j = 0; j < btns.length; j++) {
+    (function(btn) {
+      btn.onclick = function() {
+        var idx = parseInt(btn.getAttribute("data-rpidx"), 10);
+        var chosen = list[idx];
+        if (!chosen) return;
+        rpModal.classList.remove("open");
+        loadSeedRecipe(chosen);
+      };
+    })(btns[j]);
+  }
+}
+
+function loadPickerData() {
+  if (!rpBody) return;
+  rpCache.error = "";
+  rpBody.innerHTML = '<div class="rp-state">正在读取作品列表…</div>';
+  Promise.all([
+    yGet("/api/me/hub").then(function(r) { return r.json(); }).catch(function() { return null; }),
+    yGet("/api/community_posts?limit=30").then(function(r) { return r.json(); }).catch(function() { return null; })
+  ]).then(function(res) {
+    var hub = res[0];
+    var comm = res[1];
+    if (!hub && !comm) {
+      rpCache.error = "读取作品列表失败，请检查网络连接";
+      renderPickerBody();
+      return;
+    }
+    rpCache.mine = buildMinePickerItems(hub);
+    rpCache.community = buildCommunityPickerItems(comm && comm.posts);
+    rpCache.loaded = true;
+    renderPickerBody();
+  }).catch(function() {
+    rpCache.error = "读取作品列表失败，请稍后重试";
+    renderPickerBody();
+  });
+}
+
+if (pickRecipeBtn && rpModal) {
+  pickRecipeBtn.onclick = function() {
+    rpModal.classList.add("open");
+    loadPickerData();
+  };
+  if (rpCloseBtn) {
+    rpCloseBtn.onclick = function() { rpModal.classList.remove("open"); };
+  }
+  rpModal.onclick = function(e) {
+    if (e.target === rpModal) rpModal.classList.remove("open");
+  };
+  var rpTabs = rpModal.querySelectorAll(".rp-tab");
+  for (var ti = 0; ti < rpTabs.length; ti++) {
+    (function(tab) {
+      tab.onclick = function() {
+        rpTab = tab.getAttribute("data-rptab") || "mine";
+        for (var k = 0; k < rpTabs.length; k++) {
+          rpTabs[k].classList.toggle("on", rpTabs[k] === tab);
+        }
+        renderPickerBody();
+      };
+    })(rpTabs[ti]);
+  }
+}
 
 genBtn.onclick = function() { sendTurn(sayInput.value, false); };
 sayInput.addEventListener("keydown", function(e) {
@@ -2023,7 +2543,11 @@ function restoreConvState() {
     initialPrompt = saved.initialPrompt || "";
     qaRound = saved.qaRound || 0;
     activeVersionIdx = typeof saved.activeVersionIdx === "number" ? saved.activeVersionIdx : (versions.length - 1);
+    activeBaseRecipe = saved.activeBaseRecipe || null;
     inConversation = true;
+    if (activeBaseRecipe && activeBaseRecipe.title && sayInput) {
+      sayInput.placeholder = "告诉 AI 想怎么改《" + activeBaseRecipe.title + "》…";
+    }
 
     for (var i = 0; i < chatItems.length; i++) {
       var item = chatItems[i];
@@ -2062,9 +2586,21 @@ function restoreConvState() {
   }
 }
 
-// 初始化
+// 初始化（优先消费来自广场/我的跨页二创种子）
 renderStarters();
-restoreConvState();
+var consumedSeed = null;
+try {
+  var rawSeed = sessionStorage.getItem(SEED_KEY);
+  if (rawSeed) {
+    sessionStorage.removeItem(SEED_KEY);
+    consumedSeed = JSON.parse(rawSeed);
+  }
+} catch (e) {
+  consumedSeed = null;
+}
+if (!consumedSeed || !loadSeedRecipe(consumedSeed)) {
+  restoreConvState();
+}
 updatePlaybackUI();
 autoResizeSay();
 loadMemory();

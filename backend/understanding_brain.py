@@ -575,7 +575,7 @@ OVERLAY_SPECS = [
 ]
 
 
-def _apply_incremental_tweak(say, current_tracks, user_context=None):
+def _apply_incremental_tweak(say, current_tracks, user_context=None, base_recipe=None):
     tracks = [_build_track(t["path"], t.get("weight"), t.get("pan"), t.get("mode"), t.get("density"), t.get("role_note"))
               for t in current_tracks if t.get("path") in ALLOWED_TRACK_SET]
     if not tracks:
@@ -830,7 +830,13 @@ def _apply_incremental_tweak(say, current_tracks, user_context=None):
     title = TRACK_CATALOG[tracks[0]["path"]]["name"]
     if len(tracks) > 1:
         title = title + "·" + TRACK_CATALOG[tracks[1]["path"]]["name"]
-    reply = "好的，已经" + "，".join(changes) + "。现在这段的层次会更贴合你。"
+    if isinstance(base_recipe, dict) and base_recipe.get("title"):
+        reply = (
+            "已基于《" + str(base_recipe["title"])[:24] + "》为你"
+            + "，".join(changes) + "。"
+        )
+    else:
+        reply = "好的，已经" + "，".join(changes) + "。现在这段的层次会更贴合你。"
 
     collected_tweak = _extract_collected_slots(say, user_context)
     lead_scene = TRACK_CATALOG[tracks[0]["path"]]["scene"]
@@ -960,12 +966,15 @@ def design_soundscape_rules(
     force_compose=False,
     initial_prompt="",
     history=None,
+    base_recipe=None,
 ):
     # 多轮问答共创 + 规则兜底：先追问确认缺失维度，再综合全部上下文出稿或做增量微调
     if current_tracks:
         has_new_scene_switch = any(k in say for k in ("改听", "重新配"))
         if not has_new_scene_switch:
-            tweaked = _apply_incremental_tweak(say, current_tracks, user_context)
+            tweaked = _apply_incremental_tweak(
+                say, current_tracks, user_context, base_recipe=base_recipe
+            )
             if tweaked is not None:
                 return tweaked
 
@@ -1292,6 +1301,7 @@ def from_local_design(
     qa_round=0,
     force_compose=False,
     initial_prompt="",
+    base_recipe=None,
 ):
     if not LOCAL_URL:
         raise RuntimeError("未配置本地模型")
@@ -1302,6 +1312,7 @@ def from_local_design(
         "initial_prompt": str(initial_prompt or "")[:300],
         "user_context": user_context or {},
         "current_tracks": current_tracks or [],
+        "base_recipe": base_recipe or {},
     }, ensure_ascii=False)
     messages.append({"role": "system", "content": ctx_txt})
     if isinstance(history, list):
@@ -1335,9 +1346,10 @@ def design_soundscape(
     qa_round=0,
     force_compose=False,
     initial_prompt="",
+    base_recipe=None,
 ):
     # 三层降级编排：Qwen3.8-Flash -> 本地 Spark 4B -> 多轮问答规则引擎
-    must_compose = bool(force_compose) or int(qa_round or 0) >= 2 or bool(current_tracks) or any(
+    must_compose = bool(force_compose) or int(qa_round or 0) >= 2 or bool(current_tracks) or bool(base_recipe) or any(
         k in str(say or "") for k in ("直接生成", "直接配", "跳过", "按目前信息", "不用再问")
     )
     merged_text = "；".join(
@@ -1354,6 +1366,7 @@ def design_soundscape(
             qa_round=qa_round,
             force_compose=must_compose,
             initial_prompt=initial_prompt,
+            base_recipe=base_recipe,
         )
         return _sanitize_agent_design(raw, merged_text, force_compose=must_compose, collected_fallback=collected_fb), "Qwen3.8-Flash"
     except Exception as e:
@@ -1369,6 +1382,7 @@ def design_soundscape(
                 qa_round=qa_round,
                 force_compose=must_compose,
                 initial_prompt=initial_prompt,
+                base_recipe=base_recipe,
             )
             return _sanitize_agent_design(raw_local, merged_text, force_compose=must_compose, collected_fallback=collected_fb), "本地模型"
         except Exception as e:
@@ -1382,6 +1396,7 @@ def design_soundscape(
         force_compose=must_compose,
         initial_prompt=initial_prompt,
         history=history,
+        base_recipe=base_recipe,
     ), "规则匹配"
 
 
