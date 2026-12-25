@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1.0, user-scalable=no">
+<meta name="theme-color" content="#07050d">
 <title>夜息</title>
 <!-- PWA：让 iPad Safari「添加到主屏幕」后以独立全屏 App 打开 -->
 <link rel="manifest" href="/manifest.json">
@@ -113,8 +114,9 @@ iframe{width:100%;height:100%;border:0;display:block;background:var(--night)}
   color:#eec79c;min-height:22px;opacity:0;
   animation:rise .6s ease-out .78s forwards}
 @keyframes rise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+#safeProbe{position:fixed;inset:0;padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px);visibility:hidden;pointer-events:none;z-index:-1}
 /* 跳过：始终可见，随时可点 */
-.splash .skip{position:fixed;right:20px;bottom:calc(26px + env(safe-area-inset-bottom));
+.splash .skip{position:fixed;right:20px;bottom:calc(26px + var(--yexi-sab, env(safe-area-inset-bottom, 0px)));
   z-index:10;background:#e9c193;border:none;color:#22140a;border-radius:999px;
   padding:9px 18px;font-size:12.5px;letter-spacing:.14em;cursor:pointer;font-family:inherit;
   box-shadow:0 6px 22px rgba(0,0,0,.45)}
@@ -125,6 +127,7 @@ iframe{width:100%;height:100%;border:0;display:block;background:var(--night)}
 </style>
 </head>
 <body>
+<div id="safeProbe" aria-hidden="true"></div>
 <div class="frame">
   <iframe id="app" src="home.html" allow="autoplay; fullscreen"></iframe>
 
@@ -182,8 +185,91 @@ function patchScroll(){
     }
   } catch (e) {}
 }
-app.addEventListener('load', patchScroll);
+
+var nativeInsets = window.__yexiSafeInsets || { top: 0, bottom: 0, left: 0, right: 0 };
+var safeProbe = document.getElementById('safeProbe');
+
+function parsePx(v){
+  var n = parseFloat(v);
+  return isNaN(n) || n < 0 ? 0 : n;
+}
+
+function readEffectiveInsets(){
+  var ct = 0, cb = 0, cl = 0, cr = 0;
+  try {
+    if (safeProbe && window.getComputedStyle) {
+      var cs = window.getComputedStyle(safeProbe);
+      ct = parsePx(cs.paddingTop);
+      cb = parsePx(cs.paddingBottom);
+      cl = parsePx(cs.paddingLeft);
+      cr = parsePx(cs.paddingRight);
+    }
+  } catch (e) {}
+  return {
+    top: Math.max(parsePx(nativeInsets.top), ct),
+    bottom: Math.max(parsePx(nativeInsets.bottom), cb),
+    left: Math.max(parsePx(nativeInsets.left), cl),
+    right: Math.max(parsePx(nativeInsets.right), cr)
+  };
+}
+
+function applyInsetsToDoc(doc, ins, skipTop){
+  try {
+    if (!doc || !doc.documentElement || !doc.documentElement.style) return;
+    var s = doc.documentElement.style;
+    s.setProperty('--yexi-sat', skipTop ? '0px' : (ins.top + 'px'));
+    s.setProperty('--yexi-sab', ins.bottom + 'px');
+    s.setProperty('--yexi-sal', ins.left + 'px');
+    s.setProperty('--yexi-sar', ins.right + 'px');
+  } catch (e) {}
+}
+
+function syncSafeArea(){
+  var ins = readEffectiveInsets();
+  window.__yexiSafeInsets = ins;
+  applyInsetsToDoc(document, ins, false);
+  try {
+    var d = app.contentDocument;
+    if (d) {
+      applyInsetsToDoc(d, ins, false);
+      var panes = d.querySelectorAll('iframe.diy-pane');
+      for (var i = 0; i < panes.length; i++) {
+        (function(pane){
+          try {
+            if (pane.contentDocument) applyInsetsToDoc(pane.contentDocument, ins, true);
+          } catch (e) {}
+          if (!pane.__yexiSafeHooked) {
+            pane.__yexiSafeHooked = true;
+            pane.addEventListener('load', function(){
+              try {
+                if (pane.contentDocument) applyInsetsToDoc(pane.contentDocument, readEffectiveInsets(), true);
+              } catch (e) {}
+            });
+          }
+        })(panes[i]);
+      }
+    }
+  } catch (e) {}
+}
+
+window.__yexiApplySafeInsets = function(t, b, l, r){
+  nativeInsets = {
+    top: Number(t) || 0,
+    bottom: Number(b) || 0,
+    left: Number(l) || 0,
+    right: Number(r) || 0
+  };
+  syncSafeArea();
+};
+
+app.addEventListener('load', function(){
+  patchScroll();
+  syncSafeArea();
+});
+window.addEventListener('resize', syncSafeArea);
+window.addEventListener('orientationchange', syncSafeArea);
 patchScroll();
+syncSafeArea();
 
 /* ===== 过场：每次进入都播，随后淡出；随时可跳过；尊重 reduce-motion ===== */
 var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;

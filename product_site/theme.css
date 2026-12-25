@@ -19,6 +19,8 @@
   --y-serif: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", "SimSun", serif;
   --y-ease: cubic-bezier(.25, .1, .1, 1);
   --y-lvl: 0;
+  --y-sat: var(--yexi-sat, env(safe-area-inset-top, 0px));
+  --y-sab: var(--yexi-sab, env(safe-area-inset-bottom, 0px));
 }
 
 /* ===== 呼吸高亮：让关键元素"轻轻脉动"，引导注意但不烦躁 =====
@@ -197,7 +199,7 @@ body.is-playing .ambient-bg.is-active {
   z-index: 1;
   max-width: 920px;
   margin: 0 auto;
-  padding: 0 clamp(18px, 4vw, 32px) 124px;
+  padding: 0 clamp(18px, 4vw, 32px) calc(124px + var(--y-sab));
 }
 
 .wrap-wide {
@@ -224,7 +226,7 @@ body.is-playing .ambient-bg.is-active {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 20px 0 16px;
+  padding: calc(20px + var(--y-sat)) 0 16px;
 }
 
 .brand {
@@ -631,7 +633,7 @@ input[type="range"].y-slider::-moz-range-thumb {
   border-radius: 0;
   box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.36);
   display: flex;
-  padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px));
+  padding: 8px 10px calc(8px + var(--y-sab));
 }
 
 .tabbar a {
@@ -1003,7 +1005,7 @@ body.lights-out .lights-out-overlay {
    手机首屏必须尽快露出内容，标题和副标题都降一档。 */
 @media (max-width: 619px) {
   .top {
-    padding: 14px 0 10px;
+    padding: calc(14px + var(--y-sat)) 0 10px;
     gap: 8px;
   }
   .page-hero {

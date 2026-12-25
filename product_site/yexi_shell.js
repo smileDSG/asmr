@@ -1,5 +1,25 @@
 // 夜息：全站统一导航外壳（桌面顶栏导航 + 移动底栏胶囊，ES5 语法）
 
+(function syncParentSafeInsets() {
+  function apply() {
+    if (!window.top || window.top === window) return;
+    try {
+      var ins = window.top.__yexiSafeInsets;
+      if (!ins || !document.documentElement || !document.documentElement.style) return;
+      var s = document.documentElement.style;
+      var isEmbed = /[?&]embed=1(&|$)/.test(location.search);
+      s.setProperty("--yexi-sat", isEmbed ? "0px" : ((Number(ins.top) || 0) + "px"));
+      s.setProperty("--yexi-sab", (Number(ins.bottom) || 0) + "px");
+      s.setProperty("--yexi-sal", (Number(ins.left) || 0) + "px");
+      s.setProperty("--yexi-sar", (Number(ins.right) || 0) + "px");
+    } catch (e) {}
+  }
+  apply();
+  if (typeof window.addEventListener === "function") {
+    window.addEventListener("resize", apply);
+  }
+})();
+
 function initYexiTabbar(activePage) {
   var tabs = [
     {

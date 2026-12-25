@@ -3,8 +3,9 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#07050d">
 <title>夜息 · 正在播放</title>
-<link rel="stylesheet" href="theme.css?v=2be296a71706">
+<link rel="stylesheet" href="theme.css?v=0294e07fd316">
 <style>
   html,body{height:100%}
   body{
@@ -38,7 +39,7 @@
 
   /* 内容层：控件会随时间淡出 */
   .ui{position:relative;z-index:2;height:100%;display:flex;flex-direction:column;
-    padding:22px 20px max(24px,env(safe-area-inset-bottom));transition:opacity 0.7s var(--y-ease)}
+    padding:calc(22px + var(--y-sat, env(safe-area-inset-top, 0px))) 20px max(24px,var(--y-sab, env(safe-area-inset-bottom, 0px)));transition:opacity 0.7s var(--y-ease)}
   .top{display:flex;align-items:center;justify-content:space-between;padding:0}
   .back{color:var(--y-text-sub);text-decoration:none;font-size:13px;letter-spacing:.08em;background:rgba(255,255,255,.065);
     border:none;border-radius:999px;padding:7px 14px;transition:background .5s ease,color .5s ease}

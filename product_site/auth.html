@@ -3,8 +3,9 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#07050d">
 <title>登录 · 夜息</title>
-<link rel="stylesheet" href="theme.css?v=2be296a71706">
+<link rel="stylesheet" href="theme.css?v=0294e07fd316">
 <style>
   .auth-wrap {
     position: relative;
@@ -19,7 +20,7 @@
     text-decoration: none;
     font-size: 13px;
     letter-spacing: 0.08em;
-    padding: 24px 0 10px;
+    padding: calc(24px + var(--y-sat, env(safe-area-inset-top, 0px))) 0 10px;
     transition: color 0.5s ease;
   }
   .back:hover { color: var(--y-warm); }

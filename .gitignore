@@ -103,7 +103,6 @@ app/android/app/build/
 app/android/.gradle/
 app/android/build/
 app/android/capacitor-cordova-android-plugins/build/
-app/www/
 *.apk
 *.aab
 
@@ -134,9 +133,6 @@ tmp/
 paste-images/
 
 # ===== 仓库只保留部署所需：以下本地保留，不进版本库 =====
-# 安卓打包源码（APK 编译产物本来就不进 git；保留源码在本地可手动打包）
-app/
-.github/workflows/build-apk.yml
 # 归档目录：旧脚本/调试页/实验音频/参考素材/备份
 legacy/
 # 文档、方案、比赛材料（统一放 docs/）
